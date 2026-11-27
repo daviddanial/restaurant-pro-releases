@@ -3,6 +3,22 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { seriesStepTarget, type SeriesStep } from '../viewerShortcuts'
+import {
+  autoSliceTarget,
+  displayedMode,
+  loadSyncSettings,
+  manualSliceTarget,
+  nextMode,
+  saveSyncSettings,
+  sliceLinked,
+  syncPaneFromSeries,
+  windowLinked,
+  zoomPanLinked,
+  type SyncMode,
+  type SyncOptions,
+  type SyncPane,
+} from '../seriesSync'
+import { SeriesSyncControl } from '../components/SeriesSyncControl'
 import { MeasurementUndoToast } from '../components/MeasurementUndoToast'
 import { DicomViewport, type DicomViewportHandle, type ViewportPersistence } from '../components/DicomViewport'
 import { useAuth } from '../auth'
@@ -100,7 +116,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const [layout, setLayout] = useState<LayoutMode>('1x1')
   const [slots, setSlots] = useState<ViewportSlot[]>(() => buildSlots('1x1', 1))
   const [activeSlotId, setActiveSlotId] = useState('slot-0')
-  const [syncScroll, setSyncScroll] = useState(true)
+  /** RadiAnt series synchronization (F5): mode + options, kept per browser. */
+  const [sync, setSync] = useState(loadSyncSettings)
   const [mprMode, setMprMode] = useState(false)
   const [linkViews, setLinkViews] = useState(true)
   const [mprSeriesIdx, setMprSeriesIdx] = useState(0)
@@ -314,6 +331,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     setSlots((prev) => buildSlots(layout, detail.series.length, prev))
   }, [detail?.series.length, layout, comparing, detail, mprMode])
 
+  const slotsRef = useRef(slots)
+  slotsRef.current = slots
   const activeSlot = slots.find((s) => s.id === activeSlotId) ?? slots[0]
   const activeSeriesIdx = activeSlot?.seriesIdx ?? 0
   const mprSeries = detail?.series?.[mprSeriesIdx]
@@ -330,7 +349,12 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     const matched = matchPriorSeries(compareSeries, priorDetail.series)
     if (matched < 0) return
     setPriorSeriesIdx(matched)
-    setPriorInstanceIdx(0)
+    // Align the prior once by relative position in the stack (Telerad); Manual sync keeps it.
+    const left = slotsRef.current[0]
+    const leftCount = compareSeries.instances.length
+    const priorCount = priorDetail.series[matched]?.instances.length ?? 0
+    const frac = left && leftCount > 1 ? left.instanceIdx / (leftCount - 1) : 0
+    setPriorInstanceIdx(priorCount > 1 ? Math.round(frac * (priorCount - 1)) : 0)
   }, [compareSeries, priorDetail])
 
   /**
@@ -405,27 +429,132 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   }, [detail, priorDetail, priorSeriesIdx, priorInstanceIdx, slots, setSlotSeries])
   const openPrint = useCallback(() => setPrintOpen(true), [])
 
-  const onSlotProgress = useCallback((sourceId: string, progress: { fraction: number; positionMm: number | null }) => {
-    if (!syncScroll) return
-    const drive = (handle: DicomViewportHandle | null | undefined) => {
-      if (!handle) return
-      if (progress.positionMm != null && handle.goToPosition(progress.positionMm)) return
-      handle.goToFraction(progress.fraction)
+  // ---------------------------------------------------------------- series synchronization
+
+  /** Geometry of each visible pane (current | prior when comparing). Recomputed only when a pane's series changes. */
+  const paneSeriesKey = !detail || mprMode ? ''
+    : comparing ? `${slots[0]?.id}:${slots[0]?.seriesIdx}|prior:${priorSeriesIdx}`
+      : slots.map((sl) => `${sl.id}:${sl.seriesIdx}`).join('|')
+  const syncPanes = useMemo((): { id: string; pane: SyncPane }[] => {
+    if (!detail || mprMode) return []
+    const own = (id: string, seriesIdx: number) => {
+      const series = detail.series[seriesIdx]
+      return series ? [{ id, pane: syncPaneFromSeries(detail.study.studyInstanceUid, detail.study.modality, series) }] : []
     }
-    if (comparing) {
-      if (sourceId === 'current') {
-        drive(priorViewport.current)
-      } else {
-        const leftId = slots[0]?.id
-        if (leftId) drive(viewportRefs.current[leftId])
+    if (comparing && priorDetail) {
+      const left = slots[0]
+      const prior = priorDetail.series[priorSeriesIdx]
+      return [
+        ...(left ? own(left.id, left.seriesIdx) : []),
+        ...(prior ? [{ id: 'prior', pane: syncPaneFromSeries(priorDetail.study.studyInstanceUid, priorDetail.study.modality, prior) }] : []),
+      ]
+    }
+    return slots.flatMap((sl) => own(sl.id, sl.seriesIdx))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on series identity, not on scrolling
+  }, [paneSeriesKey, detail, priorDetail])
+  const shownSyncMode = displayedMode(sync.mode, syncPanes.map((p) => p.pane))
+  const syncBlocked = syncPanes.length < 2
+
+  const syncStateRef = useRef({ sync, syncPanes })
+  syncStateRef.current = { sync, syncPanes }
+  const handleFor = useCallback((paneId: string): DicomViewportHandle | null | undefined =>
+    (paneId === 'prior' ? priorViewport.current : viewportRefs.current[paneId]), [])
+
+  // Last index seen per pane, for Manual (move by the same distance). Reset when a pane changes series:
+  // the next scroll aligns it, as in RadiAnt.
+  const lastIndexRef = useRef(new Map<string, number>())
+  useEffect(() => { lastIndexRef.current.clear() }, [paneSeriesKey])
+
+  const pendingSliceRef = useRef(new Map<string, { from: number; to: number }>())
+  const sliceFrameRef = useRef(0)
+  useEffect(() => () => { if (sliceFrameRef.current) cancelAnimationFrame(sliceFrameRef.current) }, [])
+
+  /** Apply the latest scroll of each pane once per animation frame (no stutter, no ping-pong). */
+  const flushSliceSync = useCallback(() => {
+    sliceFrameRef.current = 0
+    const { sync: st, syncPanes: panes } = syncStateRef.current
+    const pending = pendingSliceRef.current
+    pendingSliceRef.current = new Map()
+    for (const [sourceId, { from: prev, to: index }] of pending) {
+      const last = lastIndexRef.current
+      last.set(sourceId, index)
+      if (st.mode === 'disabled' || panes.length < 2) continue
+      const src = panes.find((p) => p.id === sourceId)
+      if (!src) continue
+      for (const t of panes) {
+        if (t.id === sourceId) continue
+        const handle = handleFor(t.id)
+        if (!handle) continue
+        let target: number | null = null
+        if (st.mode === 'auto') {
+          if (st.options.slice && sliceLinked(src.pane, t.pane, 'auto')) target = autoSliceTarget(src.pane, index, t.pane)
+        } else if (sliceLinked(src.pane, t.pane, 'manual')) {
+          const from = last.get(t.id) ?? handle.currentIndex()
+          target = manualSliceTarget(src.pane, prev, index, t.pane, from)
+        }
+        if (target == null) continue
+        last.set(t.id, target)
+        if (target !== handle.currentIndex()) handle.goToIndex(target)
       }
-      return
     }
-    for (const slot of slots) {
-      if (slot.id === sourceId) continue
-      drive(viewportRefs.current[slot.id])
+  }, [handleFor])
+
+  const onSlotProgress = useCallback((sourceId: string, progress: { index: number; previous: number }) => {
+    // Several images in one frame: keep where this batch started and where it ended.
+    const queued = pendingSliceRef.current.get(sourceId)
+    pendingSliceRef.current.set(sourceId, { from: queued ? queued.from : progress.previous, to: progress.index })
+    if (!sliceFrameRef.current) sliceFrameRef.current = requestAnimationFrame(flushSliceSync)
+  }, [flushSliceSync])
+
+  /** Zoom & pan: same mm per screen pixel and same pan in linked (parallel) panes. */
+  const onPaneCamera = useCallback((sourceId: string) => {
+    const { sync: st, syncPanes: panes } = syncStateRef.current
+    if (st.mode === 'disabled' || !st.options.zoomPan) return
+    const src = panes.find((p) => p.id === sourceId)
+    const state = handleFor(sourceId)?.cameraState()
+    if (!src || !state) return
+    for (const t of panes) {
+      if (t.id !== sourceId && zoomPanLinked(src.pane, t.pane, st.mode)) handleFor(t.id)?.applyCamera(state)
     }
-  }, [syncScroll, comparing, slots])
+  }, [handleFor])
+
+  /** Window settings (off by default): panes of the same modality only. */
+  const onPaneWindow = useCallback((sourceId: string, w: { center: number; width: number; invert: boolean }) => {
+    const { sync: st, syncPanes: panes } = syncStateRef.current
+    if (st.mode === 'disabled' || !st.options.window) return
+    const src = panes.find((p) => p.id === sourceId)
+    if (!src) return
+    for (const t of panes) {
+      if (t.id !== sourceId && windowLinked(src.pane, t.pane, st.mode)) handleFor(t.id)?.applyWindow(w)
+    }
+  }, [handleFor])
+
+  const cycleSync = useCallback(() => {
+    if (syncStateRef.current.syncPanes.length < 2) return
+    setSync((s) => ({ ...s, mode: nextMode(s.mode) }))
+  }, [])
+  const toggleSyncOption = useCallback((key: keyof SyncOptions) => {
+    setSync((s) => ({ ...s, options: { ...s.options, [key]: !s.options[key] } }))
+  }, [])
+
+  // Telerad addition: Compare (current | prior) switches to Manual so both scroll together; the mode
+  // the reader had comes back when Compare closes. Saved settings keep the reader's own mode.
+  const preCompareModeRef = useRef<SyncMode | null>(null)
+  useEffect(() => {
+    if (comparing && preCompareModeRef.current == null) {
+      preCompareModeRef.current = sync.mode
+      setSync((s) => ({ ...s, mode: 'manual' }))
+    } else if (!comparing && preCompareModeRef.current != null) {
+      const back = preCompareModeRef.current
+      preCompareModeRef.current = null
+      setSync((s) => ({ ...s, mode: back }))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- react to Compare opening/closing only
+  }, [comparing])
+  useEffect(() => {
+    const own = preCompareModeRef.current
+    saveSyncSettings(own != null ? { ...sync, mode: own } : sync)
+  }, [sync])
 
   if (!detail) {
     return (
@@ -461,7 +590,6 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     imageOrientationPatient: i.imageOrientationPatient,
   }))
 
-  const showSync = comparing || slots.length > 1
 
   const exportSeries = mprMode
     ? mprSeries
@@ -586,16 +714,15 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 />
                 Link views
               </label>
-            ) : showSync ? (
-              <label className="viewer-compare-sync">
-                <input
-                  type="checkbox"
-                  checked={syncScroll}
-                  onChange={(e) => setSyncScroll(e.target.checked)}
-                />
-                Sync scroll
-              </label>
-            ) : null}
+            ) : (
+              <SeriesSyncControl
+                shownMode={shownSyncMode}
+                options={sync.options}
+                blocked={syncBlocked}
+                onCycle={cycleSync}
+                onToggleOption={toggleSyncOption}
+              />
+            )}
 
             <div className="viewer-topstrip-actions">
               <ViewerExportMenu
@@ -756,10 +883,13 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                     viewportRefs.current[sid] = handle
                   }}
                   onInstanceChange={(idx) => setSlotInstance(slots[0]?.id ?? 'slot-0', idx)}
-                  onProgress={(progress) => onSlotProgress('current', progress)}
+                  onProgress={(progress) => onSlotProgress(slots[0]?.id ?? 'slot-0', progress)}
                   persist={persistBase}
                   onSeriesStep={(step) => stepSeries(slots[0]?.id ?? 'slot-0', step)}
                   onPrint={openPrint}
+                  onCameraChange={() => onPaneCamera(slots[0]?.id ?? 'slot-0')}
+                  onWindowChange={(w) => onPaneWindow(slots[0]?.id ?? 'slot-0', w)}
+                  onToggleSync={cycleSync}
                 />
               </ViewportPane>
               <ViewportPane
@@ -790,6 +920,9 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                     showToolbar={activeSlotId === 'prior'}
                     onSeriesStep={(step) => stepSeries('prior', step)}
                     onPrint={openPrint}
+                    onCameraChange={() => onPaneCamera('prior')}
+                    onWindowChange={(w) => onPaneWindow('prior', w)}
+                    onToggleSync={cycleSync}
                   />
                 ) : (
                   <div className="viewport">
@@ -827,6 +960,9 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                       persist={persistBase}
                       onSeriesStep={(step) => stepSeries(slot.id, step)}
                       onPrint={openPrint}
+                      onCameraChange={() => onPaneCamera(slot.id)}
+                      onWindowChange={(w) => onPaneWindow(slot.id, w)}
+                      onToggleSync={cycleSync}
                     />
                   </ViewportPane>
                 )
@@ -877,6 +1013,9 @@ function SlotViewport({
   persist,
   onSeriesStep,
   onPrint,
+  onCameraChange,
+  onWindowChange,
+  onToggleSync,
 }: {
   detail: StudyDetail
   slot: ViewportSlot
@@ -885,9 +1024,12 @@ function SlotViewport({
   showToolbar: boolean
   viewportRef: Ref<DicomViewportHandle>
   onInstanceChange: (idx: number) => void
-  onProgress: (progress: { fraction: number; positionMm: number | null }) => void
+  onProgress: (progress: { fraction: number; positionMm: number | null; index: number; previous: number }) => void
   onSeriesStep: (step: SeriesStep) => void
   onPrint: () => void
+  onCameraChange: () => void
+  onWindowChange: (w: { center: number; width: number; invert: boolean }) => void
+  onToggleSync: () => void
 }) {
   const study = detail.study
   const series = detail.series[slot.seriesIdx]
@@ -931,6 +1073,9 @@ function SlotViewport({
       windowOverride={slot.wl ?? null}
       onSeriesStep={onSeriesStep}
       onPrint={onPrint}
+      onCameraChange={onCameraChange}
+      onWindowChange={onWindowChange}
+      onToggleSync={onToggleSync}
     />
   )
 }

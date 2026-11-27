@@ -67,3 +67,26 @@ presets take it). HUD zoom now shows true magnification (screen px per image px)
 Real keyboard, Chrome 154 / Ubuntu: Ctrl+1–4, Ctrl+0, Ctrl+-, Ctrl++ reach the viewer (no tab switch, no page
 zoom); Ctrl+P opens Telerad's print preview, not Chrome's print dialog; F1 opens the cheat sheet.
 Fixed along the way: Esc did not close Print preview / Share dialog (viewer Esc handler swallowed it) — pre-existing.
+
+## Cards 2.1–2.4 — Series synchronization (done, FR-VW-021)
+
+RadiAnt 2026.1, observed 2026-11-27 (P04 liver triphase, 1×2):
+
+- Menu `Toggle series synchronization [Auto] F5` · ✓ slice · ✓ zoom & pan · ☐ window; chain icon with green A.
+  F5: [Disabled] (all options greyed, ticks hidden, broken chain) → [Manual] (red M; *slice position*
+  **greyed but ticked** — the capture-02 report said all active; wrong) → [Auto]. Options kept through F5.
+- Auto: Art ↔ Vein follow both ways by position (131 ↔ 134). A newly loaded series is not aligned until the
+  next scroll. Axial ↔ sagittal reformat: neither moves (RadiAnt draws a cross-reference line instead — later card).
+- Manual: **both ways**, offset kept (137/147 → 138/148 → 141/151; right +3 → left +3). The card's idea of
+  "correct the prior by scrolling it alone" does not match RadiAnt; to change the offset use [Disabled], then F5.
+- Zoom & pan follow in parallel panes; a zoom on the sagittal did not reach the axial.
+- Window (when ticked): keys 7/2 and F11 reach the other CT pane (its HUD shows values without the preset
+  name); it **also reaches a non-parallel CT pane** (axial → sagittal) while the control shows a greyed
+  [Disabled] — RadiAnt greys the whole control when no two panes can be slice-linked.
+- Rotate (Ctrl+[) stays on the active pane.
+
+Telerad: FrameOfReferenceUID is not stored yet (card 1.6), so "same study" is used. Compare (current | prior)
+switches to Manual after aligning the prior by relative position and restores the mode when closed.
+Real-key F5, Chrome 154 / Ubuntu: cycles Auto → Disabled → Manual → Auto and never reloads the page (with Compare
+open, Auto shows as [Disabled] because current and prior cannot be linked, as in RadiAnt). Not tested: 2×2 with mixed orientations on a
+throttled network ("Slow 4G").

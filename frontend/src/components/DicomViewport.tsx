@@ -55,7 +55,6 @@ import { getBearerToken } from '../authToken'
 import {
   buildStackPositions,
   hasSpatialPositions,
-  nearestIndexByPosition,
   type PlaneInstance,
 } from '../spatialSync'
 import { useViewerToolsSlot } from '../viewerToolsSlot'
@@ -134,7 +133,16 @@ export type ViewportInstance = PlaneInstance & {
 export type StackProgress = {
   fraction: number
   positionMm: number | null
+  /** Stack index now shown (series sync uses it). */
+  index: number
+  /** Stack index shown before this move (Manual sync moves the others by the difference). */
+  previous: number
 }
+
+/** Zoom & pan as series sync copies it: physical scale (mm per screen pixel) and pan in mm. */
+export type CameraSyncState = { mmPerPx: number; pan: [number, number] }
+/** Window as series sync copies it. */
+export type WindowSyncState = { center: number; width: number; invert: boolean }
 
 type Props = {
   studyUid: string
@@ -159,6 +167,12 @@ type Props = {
   onSeriesStep?: (step: SeriesStep) => void
   /** Ctrl+P: open the page's print preview. */
   onPrint?: () => void
+  /** F5: cycle series synchronization (Auto → Disabled → Manual). */
+  onToggleSync?: () => void
+  /** The user zoomed or panned this pane (not caused by sync or loading). */
+  onCameraChange?: () => void
+  /** The user changed this pane's window or Negative (not caused by sync or loading). */
+  onWindowChange?: (w: WindowSyncState) => void
 }
 
 export type ViewportPersistence = {
@@ -215,13 +229,16 @@ async function captureViewport(el: HTMLElement): Promise<string | null> {
 }
 
 export type DicomViewportHandle = {
-  /** Jump to the frame at this position through the stack, without echoing onProgress. */
-  goToFraction: (fraction: number) => void
+  /** Stack index shown now. */
+  currentIndex: () => number
   /**
-   * Jump to the slice nearest to this anatomical position (mm along stack normal).
-   * Returns false when this stack has no plane data (caller should use goToFraction).
+   * Series sync: show this stack index without echoing onProgress. While an image is loading,
+   * only the latest request is kept (no queue of stale slices on slow links).
    */
-  goToPosition: (positionMm: number) => boolean
+  goToIndex: (index: number) => void
+  cameraState: () => CameraSyncState | null
+  applyCamera: (state: CameraSyncState) => void
+  applyWindow: (w: WindowSyncState) => void
 }
 
 type MeasureTool = 'length' | 'angle' | 'cobb' | 'ellipse' | 'probe'
@@ -403,7 +420,20 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   windowOverride = null,
   onSeriesStep,
   onPrint,
+  onCameraChange,
+  onWindowChange,
+  onToggleSync,
 }: Props, ref) {
+  const onToggleSyncRef = useRef(onToggleSync)
+  onToggleSyncRef.current = onToggleSync
+  const onCameraChangeRef = useRef(onCameraChange)
+  onCameraChangeRef.current = onCameraChange
+  const onWindowChangeRef = useRef(onWindowChange)
+  onWindowChangeRef.current = onWindowChange
+  /** Set while this pane applies another pane's zoom/pan or window, so it is not echoed back. */
+  const remoteCameraRef = useRef(false)
+  const remoteWindowRef = useRef(false)
+  const remoteInvertRef = useRef(false)
   const onSeriesStepRef = useRef(onSeriesStep)
   onSeriesStepRef.current = onSeriesStep
   const onPrintRef = useRef(onPrint)
@@ -419,6 +449,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   const stackRef = useRef<StackEntry[]>([])
   const positionsRef = useRef<(number | null)[]>([])
   const syncingRef = useRef(false)
+  /** Index on screen, kept for every move (user, sync or load) so `previous` is always right. */
+  const shownIndexRef = useRef<number | null>(null)
   // Background loader: mostly ahead in the scroll direction (see directionalPrefetch).
   const prefetcherRef = useRef(new DirectionalPrefetcher())
   const persistRef = useRef(persist)
@@ -447,6 +479,10 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   const [tool, setTool] = useState<Tool>('wwwc')
   const [invert, setInvert] = useState(false)
   const [wl, setWl] = useState<WlState>({ center: 0, width: 0 })
+  const wlRef = useRef(wl)
+  wlRef.current = wl
+  /** Last Negative state applied, so only a real change is reported to series sync. */
+  const lastInvertRef = useRef(false)
   const [stackIndex, setStackIndex] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [fps, setFps] = useState(() => resolveFps({ cineRate, frameTime, modality }))
@@ -659,6 +695,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           }
           const idx = detail?.imageIdIndex
           if (idx != null) prefetcherRef.current.setCurrent(idx)
+          if (idx != null && syncingRef.current) shownIndexRef.current = idx
           if (idx == null || syncingRef.current) return
           const entry = stackRef.current[idx]
           if (!entry) return
@@ -667,7 +704,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           const total = stackRef.current.length
           const fraction = total > 1 ? idx / (total - 1) : 0
           const positionMm = positionsRef.current[idx] ?? null
-          onProgressRef.current?.({ fraction, positionMm })
+          const previous = shownIndexRef.current ?? idx
+          shownIndexRef.current = idx
+          onProgressRef.current?.({ fraction, positionMm, index: idx, previous })
 
           const vp = getViewport()
           if (vp) {
@@ -692,12 +731,16 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
             detail.range.upper,
           )
           setWl({ center: windowCenter, width: windowWidth })
+          if (!remoteWindowRef.current && !syncingRef.current) {
+            onWindowChangeRef.current?.({ center: windowCenter, width: windowWidth, invert: invertRef.current })
+          }
         }
 
         const onCamera = () => {
           const vp = getViewport()
           if (!vp) return
           setZoomLevel(readMagnificationRef.current(vp))
+          if (!remoteCameraRef.current && !syncingRef.current) onCameraChangeRef.current?.()
         }
 
         el.addEventListener(Enums.Events.STACK_NEW_IMAGE, onNewImage)
@@ -857,10 +900,20 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
 
   useEffect(() => {
     invertRef.current = invert
+    const remote = remoteInvertRef.current
+    remoteInvertRef.current = false
     const viewport = getViewport()
     if (!viewport) return
+    // The VOI event this raises is not a window change by the user.
+    const prev = remoteWindowRef.current
+    remoteWindowRef.current = true
     viewport.setProperties({ invert })
     viewport.render()
+    remoteWindowRef.current = prev
+    if (invert === lastInvertRef.current) return
+    lastInvertRef.current = invert
+    const w = wlRef.current
+    if (!remote && !syncingRef.current && w.width > 0) onWindowChangeRef.current?.({ center: w.center, width: w.width, invert })
   }, [invert, getViewport])
 
   // Cine playback across the stack
@@ -979,40 +1032,84 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     return () => window.clearInterval(id)
   }, [ready, stack])
 
-  const goToFraction = useCallback((fraction: number) => {
-    const viewport = getViewport()
-    const total = stackRef.current.length
-    if (!viewport || total === 0) return
-    const clamped = Math.min(1, Math.max(0, fraction))
-    const target = Math.round(clamped * (total - 1))
-    if (target === viewport.getCurrentImageIdIndex()) return
-    syncingRef.current = true
-    viewport.setImageIdIndex(target).finally(() => {
-      syncingRef.current = false
-      setStackIndex(target)
-      const entry = stackRef.current[target]
-      if (entry) onInstanceChangeRef.current(entry.instanceIndex)
-    })
+  // ---------------------------------------------------------------- series sync handle
+
+  const pendingIndexRef = useRef<number | null>(null)
+  const movingRef = useRef(false)
+
+  const goToIndex = useCallback((index: number) => {
+    pendingIndexRef.current = index
+    if (movingRef.current) return // the latest request is taken when the current image arrives
+    const run = () => {
+      const viewport = getViewport()
+      const target = pendingIndexRef.current
+      pendingIndexRef.current = null
+      const total = stackRef.current.length
+      if (!viewport || target == null || total === 0) return
+      const t = Math.min(total - 1, Math.max(0, target))
+      if (t === viewport.getCurrentImageIdIndex()) return
+      movingRef.current = true
+      syncingRef.current = true
+      viewport.setImageIdIndex(t)
+        .catch(() => { /* failed slice: next request may succeed */ })
+        .finally(() => {
+          syncingRef.current = false
+          movingRef.current = false
+          setStackIndex(t)
+          const entry = stackRef.current[t]
+          if (entry) onInstanceChangeRef.current(entry.instanceIndex)
+          if (pendingIndexRef.current != null) run()
+        })
+    }
+    run()
   }, [getViewport])
 
-  const goToPosition = useCallback((positionMm: number) => {
+  const currentIndex = useCallback(() => getViewport()?.getCurrentImageIdIndex() ?? 0, [getViewport])
+
+  const cameraState = useCallback((): CameraSyncState | null => {
     const viewport = getViewport()
-    const positions = positionsRef.current
-    if (!viewport || !hasSpatialPositions(positions)) return false
-    const target = nearestIndexByPosition(positions, positionMm)
-    if (target == null) return false
-    if (target === viewport.getCurrentImageIdIndex()) return true
-    syncingRef.current = true
-    viewport.setImageIdIndex(target).finally(() => {
-      syncingRef.current = false
-      setStackIndex(target)
-      const entry = stackRef.current[target]
-      if (entry) onInstanceChangeRef.current(entry.instanceIndex)
-    })
-    return true
+    const el = elementRef.current
+    if (!viewport || !el?.clientHeight) return null
+    const cam = viewport.getCamera()
+    if (!cam.parallelScale) return null
+    const pan = viewport.getPan() as unknown as number[]
+    return { mmPerPx: (2 * cam.parallelScale) / el.clientHeight, pan: [pan[0] ?? 0, pan[1] ?? 0] }
   }, [getViewport])
 
-  useImperativeHandle(ref, () => ({ goToFraction, goToPosition }), [goToFraction, goToPosition])
+  /** Same physical scale (mm per screen pixel) and the same pan in mm (RadiAnt: same anatomy). */
+  const applyCamera = useCallback((state: CameraSyncState) => {
+    const viewport = getViewport()
+    const el = elementRef.current
+    if (!viewport || !el?.clientHeight) return
+    remoteCameraRef.current = true
+    try {
+      viewport.setCamera({ parallelScale: (state.mmPerPx * el.clientHeight) / 2 })
+      viewport.setPan(state.pan as unknown as Types.Point2)
+      viewport.render()
+    } finally {
+      remoteCameraRef.current = false
+    }
+    setZoomLevel(readMagnificationRef.current(viewport))
+  }, [getViewport])
+
+  const applyWindow = useCallback((w: WindowSyncState) => {
+    const viewport = getViewport()
+    if (!viewport) return
+    remoteWindowRef.current = true
+    try {
+      applyWl(viewport, { center: w.center, width: w.width })
+    } finally {
+      remoteWindowRef.current = false
+    }
+    setWl({ center: w.center, width: w.width })
+    if (w.invert !== invertRef.current) {
+      remoteInvertRef.current = true
+      setInvert(w.invert)
+    }
+  }, [getViewport])
+
+  useImperativeHandle(ref, () => ({ currentIndex, goToIndex, cameraState, applyCamera, applyWindow }),
+    [currentIndex, goToIndex, cameraState, applyCamera, applyWindow])
 
   /**
    * Magnification as RadiAnt means it: screen pixels per image pixel (100% = 1:1), using physical
@@ -1598,6 +1695,10 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       case 'zoom.800': setMagnification(8); return true
       case 'zoom.in': zoomBy(ZOOM_STEP); return true
       case 'zoom.out': zoomBy(1 / ZOOM_STEP); return true
+      case 'sync.toggle':
+        // Viewer only: F5 never reloads the page here (RadiAnt); without panes to link it does nothing.
+        onToggleSyncRef.current?.()
+        return true
       case 'file.print':
         if (!onPrintRef.current) return false
         onPrintRef.current()
