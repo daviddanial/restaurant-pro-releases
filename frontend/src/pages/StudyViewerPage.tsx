@@ -2,6 +2,7 @@ import { OrderFlags } from '../components/OrderFlags'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
+import { MeasurementUndoToast } from '../components/MeasurementUndoToast'
 import { DicomViewport, type DicomViewportHandle, type ViewportPersistence } from '../components/DicomViewport'
 import { useAuth } from '../auth'
 import {
@@ -450,6 +451,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   return (
     <ViewerToolsSlotContext.Provider value={toolsSlot}>
       <div className="viewer-shell">
+        <MeasurementUndoToast />
         {newImages > 0 && (
           <div className="new-images-notice" role="status">
             New images added to this study ({newImages} more).

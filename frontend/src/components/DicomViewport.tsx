@@ -16,6 +16,7 @@ import {
   type Types,
   utilities,
   getRenderingEngine,
+  getRenderingEngines,
   eventTarget,
 } from '@cornerstonejs/core'
 import {
@@ -41,6 +42,8 @@ import {
   type KeyImage,
   type KeyImageRequest,
   deleteMeasurement,
+  evictCachedMeasurements,
+  restoreCachedMeasurements,
   loadMeasurements,
   locationLabel,
   measurementSummary,
@@ -56,8 +59,59 @@ import {
   type PlaneInstance,
 } from '../spatialSync'
 import { useViewerToolsSlot } from '../viewerToolsSlot'
+import { PopupMenu, isPopupMenuOpen, type MenuEntry } from './PopupMenu'
+import {
+  EDIT_MEASUREMENTS_MENU,
+  MEASURE_TOOL_MENU,
+  findShortcut,
+  getShortcut,
+  shortcutText,
+  shortcutTitle,
+  type ShortcutId,
+} from '../viewerShortcuts'
+import {
+  ellipseTextLines,
+  lengthTextLines,
+  loadFontSize,
+  radiantToolStyle,
+  saveFontSize,
+  stepFontSize,
+  FONT_SIZES,
+} from '../measurementStyle'
+import { registerDelete, commitPendingDeletes } from '../measurementUndo'
 
-type CtxMenu = { clientX: number; clientY: number; annotationUID: string }
+type CtxMenu = { clientX: number; clientY: number; annotationUID?: string; source: 'image' | 'toolbar'; keyboard?: boolean }
+
+/** Page-wide request to every mounted pane (Shift+Del "Delete in all visible panels"). */
+const VISIBLE_PANES_EVENT = 'telerad:visible-measurements'
+type VisiblePanesDetail = { action: 'count' | 'delete'; count: number }
+
+// ------------------------------------------------------------------ measurement look (RadiAnt)
+
+let measureFontPx = loadFontSize()
+
+function applyMeasurementStyle() {
+  const style = annotation.config.style
+  const current = style.getDefaultToolStyles() as { global?: Record<string, unknown> } & Record<string, unknown>
+  style.setDefaultToolStyles({ ...current, global: { ...(current.global || {}), ...radiantToolStyle(measureFontPx) } } as never)
+}
+
+/** Re-draw measurement labels in every viewport on the page (font size changed). */
+function redrawAllAnnotations() {
+  for (const engine of getRenderingEngines() || []) {
+    const ids = engine.getViewports().map((v) => v.id)
+    try { toolUtilities.triggerAnnotationRenderForViewportIds(ids) } catch { /* not ready */ }
+  }
+}
+
+function changeMeasureFont(direction: 1 | -1) {
+  const next = stepFontSize(measureFontPx, direction)
+  if (next === measureFontPx) return
+  measureFontPx = next
+  saveFontSize(next)
+  applyMeasurementStyle()
+  redrawAllAnnotations()
+}
 
 export type ViewportInstance = PlaneInstance & {
   sopUid: string
@@ -537,7 +591,14 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
             },
           },
         }
-        for (const name of Object.values(MEASURE_TOOL_NAMES)) tg.addTool(name, measureConfig)
+        applyMeasurementStyle()
+        for (const name of Object.values(MEASURE_TOOL_NAMES)) {
+          // RadiAnt label text on the image: "3.33 cm"; "Mean=… SD=…" / "Max=… Min=…" / "Area=… cm² (… px)".
+          const textLines = name === LengthTool.toolName ? { getTextLines: lengthTextLines }
+            : name === EllipticalROITool.toolName ? { getTextLines: ellipseTextLines }
+              : {}
+          tg.addTool(name, { ...measureConfig, ...textLines })
+        }
         tg.addViewport(viewportId, renderingEngineId)
 
         tg.setToolActive(WindowLevelTool.toolName, {
@@ -1031,6 +1092,113 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     saveTimersRef.current.clear()
   }, [saveNow])
 
+  // ---------------------------------------------------------------- bulk delete (Edit measurements ›)
+
+  /** This pane's measurements whose image passes the filter: deletable ones and locked (other users') ones. */
+  const findMeasurements = useCallback((imageFilter: (imageId: string) => boolean, skip?: Set<string>) => {
+    const names = new Set(Object.values(MEASURE_TOOL_NAMES))
+    const unlocked: string[] = []
+    let locked = 0
+    for (const a of annotation.state.getAllAnnotations()) {
+      const uid = a.annotationUID
+      const meta = a.metadata as { toolName?: string; referencedImageId?: string } | undefined
+      if (!uid || !meta?.toolName || !names.has(meta.toolName)) continue
+      if (!meta.referencedImageId || !imageFilter(meta.referencedImageId)) continue
+      if (skip?.has(uid)) continue
+      skip?.add(uid)
+      if (annotation.locking.isAnnotationLocked(uid)) locked++
+      else unlocked.push(uid)
+    }
+    return { unlocked, locked }
+  }, [])
+
+  const currentImageId = useCallback((): string | undefined => {
+    try { return getViewport()?.getCurrentImageId() } catch { return undefined }
+  }, [getViewport])
+
+  const onCurrentImage = useCallback((skip?: Set<string>) => {
+    const id = currentImageId()
+    return id ? findMeasurements((imageId) => imageId === id, skip) : { unlocked: [], locked: 0 }
+  }, [currentImageId, findMeasurements])
+
+  const inThisSeries = useCallback(() => {
+    const lookup = stackLookupRef.current.byImageId
+    return findMeasurements((imageId) => lookup.has(imageId))
+  }, [findMeasurements])
+
+  const scheduleSaveRef = useRef(scheduleSave)
+  scheduleSaveRef.current = scheduleSave
+
+  /**
+   * RadiAnt deletes at once with no confirmation. Telerad does the same on screen, and shows
+   * "N measurements deleted · Undo" for 10 s before deleting them on the server.
+   */
+  const bulkDelete = useCallback((uids: string[], kept: number) => {
+    const el = elementRef.current
+    const anns = uids
+      .map((uid) => annotation.state.getAnnotation(uid))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a?.annotationUID))
+    if (anns.length === 0 && kept === 0) return
+    const p = persistRef.current
+    const studyId = p?.canEdit ? p.studyId : null
+    const ids = anns.map((a) => a.annotationUID!)
+    for (const uid of ids) {
+      annotation.selection.deselectAnnotation(uid)
+      annotation.state.removeAnnotation(uid)
+      const timer = saveTimersRef.current.get(uid)
+      if (timer) { window.clearTimeout(timer); saveTimersRef.current.delete(uid) }
+    }
+    const evicted = studyId ? evictCachedMeasurements(studyId, ids) : Promise.resolve([])
+    setCtxMenu(null)
+    refreshAnnotations()
+    registerDelete({
+      count: anns.length,
+      kept,
+      commit: () => {
+        if (!studyId) return
+        for (const uid of ids) {
+          deleteMeasurement(studyId, uid).catch((e) => {
+            console.warn('[telerad] could not delete measurement', e)
+            setSaveError(true)
+          })
+        }
+      },
+      restore: () => {
+        for (const a of anns) {
+          const group = el ?? (a.metadata as { FrameOfReferenceUID?: string }).FrameOfReferenceUID
+          if (!group) continue
+          // Recompute statistics (and so the label) when it is drawn again.
+          a.invalidated = true
+          try { annotation.state.addAnnotation(a, group) } catch { /* pane gone */ }
+        }
+        refreshAnnotations()
+        if (!studyId) return
+        void evicted.then(async (rows) => {
+          await restoreCachedMeasurements(studyId, rows)
+          // Deleted before their first save reached the server: save them now.
+          const saved = new Set(rows.map((r) => r.id))
+          for (const uid of ids) if (!saved.has(uid)) scheduleSaveRef.current(uid)
+        })
+      },
+    })
+  }, [refreshAnnotations])
+
+  // A pane that goes away cannot put measurements back: settle any pending Undo.
+  useEffect(() => () => commitPendingDeletes(), [])
+
+  // Shift+Del / menu: every mounted pane answers for the image it currently shows.
+  useEffect(() => {
+    const onRequest = (evt: Event) => {
+      const d = (evt as CustomEvent<VisiblePanesDetail & { seen: Set<string> }>).detail
+      if (!d) return
+      const found = onCurrentImage(d.seen)
+      if (d.action === 'count') d.count += found.unlocked.length
+      else bulkDelete(found.unlocked, found.locked)
+    }
+    window.addEventListener(VISIBLE_PANES_EVENT, onRequest)
+    return () => window.removeEventListener(VISIBLE_PANES_EVENT, onRequest)
+  }, [onCurrentImage, bulkDelete])
+
   // Redraw the study's saved measurements on this stack once it is shown.
   useEffect(() => {
     const p = persistRef.current
@@ -1176,19 +1344,6 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     }
   }, [])
 
-  useEffect(() => {
-    if (!ctxMenu) return
-    function dismiss() {
-      setCtxMenu(null)
-    }
-    window.addEventListener('click', dismiss)
-    window.addEventListener('scroll', dismiss, true)
-    return () => {
-      window.removeEventListener('click', dismiss)
-      window.removeEventListener('scroll', dismiss, true)
-    }
-  }, [ctxMenu])
-
   const onAnnotationContextMenu = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
     e.preventDefault()
     e.stopPropagation()
@@ -1197,6 +1352,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     const rect = el.getBoundingClientRect()
     const canvasPoint: [number, number] = [e.clientX - rect.left, e.clientY - rect.top]
     try {
+      // RadiAnt: right-click on a measurement selects it. No menu on empty image (RadiAnt shows a
+      // series picker there; separate card).
       const near = toolUtilities.getAnnotationNearPoint(el, canvasPoint, 12)
       if (!near?.annotationUID) {
         setCtxMenu(null)
@@ -1204,12 +1361,150 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       }
       annotation.selection.setAnnotationSelected(near.annotationUID, true)
       setSelectedCount(1)
-      setCtxMenu({ clientX: e.clientX, clientY: e.clientY, annotationUID: near.annotationUID })
+      setCtxMenu({ clientX: e.clientX, clientY: e.clientY, annotationUID: near.annotationUID, source: 'image' })
       getViewport()?.render()
     } catch {
       setCtxMenu(null)
     }
   }, [getViewport])
+
+  // ---------------------------------------------------------------- commands (keys + menus)
+
+  const selectedDeletable = useCallback(() => {
+    const names = new Set(Object.values(MEASURE_TOOL_NAMES))
+    const sel = annotation.selection.getAnnotationsSelected()
+    let locked = 0
+    const unlocked: string[] = []
+    for (const uid of sel) {
+      const a = annotation.state.getAnnotation(uid)
+      if (!a || !names.has((a.metadata as { toolName?: string }).toolName ?? '')) continue
+      if (annotation.locking.isAnnotationLocked(uid)) locked++
+      else unlocked.push(uid)
+    }
+    return { unlocked, locked }
+  }, [])
+
+  const visiblePanes = useCallback((action: 'count' | 'delete') => {
+    const detail = { action, count: 0, seen: new Set<string>() }
+    window.dispatchEvent(new CustomEvent(VISIBLE_PANES_EVENT, { detail }))
+    return detail.count
+  }, [])
+
+  /** Run a viewer command. Returns false when it does not apply (the key keeps its browser default). */
+  const runCommand = useCallback((id: ShortcutId): boolean => {
+    switch (id) {
+      case 'tool.wwwc': setTool('wwwc'); return true
+      case 'tool.zoom': setTool('zoom'); return true
+      case 'tool.pan': setTool('pan'); return true
+      case 'tool.length': setTool('length'); return true
+      case 'tool.ellipse': setTool('ellipse'); return true
+      case 'tool.angle': setTool('angle'); return true
+      case 'tool.cobb': setTool('cobb'); return true
+      case 'tool.probe': setTool('probe'); return true
+      case 'measure.deleteSelected': return deleteSelectedMeasurements()
+      case 'measure.deleteImage': { const r = onCurrentImage(); bulkDelete(r.unlocked, r.locked); return true }
+      case 'measure.deleteSeries': { const r = inThisSeries(); bulkDelete(r.unlocked, r.locked); return true }
+      case 'measure.deleteVisible': visiblePanes('delete'); return true
+      case 'measure.fontSmaller': changeMeasureFont(-1); return true
+      case 'measure.fontLarger': changeMeasureFont(1); return true
+      // Copy / paste / duplicate: cards 1.2–1.4. Until then the keys keep their browser default
+      // (Ctrl+C still copies selected page text).
+      case 'measure.copySelected':
+      case 'measure.copyAll':
+      case 'measure.paste':
+      case 'measure.duplicatePanels':
+      case 'measure.duplicateSeries':
+        return false
+      case 'view.next': stepFrame(1); return true
+      case 'view.prev': stepFrame(-1); return true
+      case 'view.cine':
+        if (!hasMultiFrame) return false
+        setPlaying((v) => !v)
+        return true
+      case 'view.invert': setInvert((v) => !v); return true
+      case 'view.reset': resetView(); return true
+      case 'view.zoomIn': zoomBy(ZOOM_STEP); return true
+      case 'view.zoomOut': zoomBy(1 / ZOOM_STEP); return true
+      case 'view.fit': fitToWindow(); return true
+      case 'view.rotateLeft': rotateBy(-90); return true
+      case 'view.rotateRight': rotateBy(90); return true
+      case 'view.keyImage': void toggleKeyImageRef.current(); return true
+    }
+  }, [deleteSelectedMeasurements, onCurrentImage, inThisSeries, bulkDelete, visiblePanes, stepFrame, hasMultiFrame,
+    resetView, zoomBy, fitToWindow, rotateBy])
+  const runCommandRef = useRef(runCommand)
+  runCommandRef.current = runCommand
+
+  /** Edit measurements › entries. Entries that cannot apply are greyed, never hidden (same shape as RadiAnt). */
+  const buildEditMenu = useCallback((): MenuEntry[] => {
+    const NOT_YET = 'Coming in a later update'
+    const othersOnly = 'Only measurements by other users here (read-only)'
+    const sel = selectedDeletable()
+    const img = onCurrentImage()
+    const series = inThisSeries()
+    const visible = visiblePanes('count')
+    const state = (n: number, locked: number, none: string) =>
+      n > 0 ? {} : { disabled: true, title: locked > 0 ? othersOnly : none }
+    const enabled: Partial<Record<ShortcutId, { disabled?: boolean; title?: string }>> = {
+      'measure.copySelected': { disabled: true, title: NOT_YET },
+      'measure.copyAll': { disabled: true, title: NOT_YET },
+      'measure.paste': { disabled: true, title: NOT_YET },
+      'measure.duplicatePanels': { disabled: true, title: NOT_YET },
+      'measure.duplicateSeries': { disabled: true, title: NOT_YET },
+      'measure.deleteSelected': state(sel.unlocked.length, sel.locked, 'No measurement selected'),
+      'measure.deleteImage': state(img.unlocked.length, img.locked, 'No measurements on this image'),
+      'measure.deleteSeries': state(series.unlocked.length, series.locked, 'No measurements in this series'),
+      'measure.deleteVisible': visible > 0 ? {} : { disabled: true, title: 'No measurements on the images shown' },
+      'measure.fontSmaller': measureFontPx <= FONT_SIZES[0] ? { disabled: true, title: 'Smallest size' } : {},
+      'measure.fontLarger': measureFontPx >= FONT_SIZES[FONT_SIZES.length - 1] ? { disabled: true, title: 'Largest size' } : {},
+    }
+    return EDIT_MEASUREMENTS_MENU.map((id, i): MenuEntry => id === '-'
+      ? { kind: 'separator' }
+      : {
+          kind: 'item',
+          id: `${id}-${i}`,
+          label: getShortcut(id).label,
+          shortcut: shortcutText(id),
+          ...enabled[id],
+          onSelect: () => { runCommandRef.current(id) },
+        })
+  }, [selectedDeletable, onCurrentImage, inThisSeries, visiblePanes])
+
+  const menuItems = useCallback((source: 'image' | 'toolbar'): MenuEntry[] => {
+    const edit: MenuEntry = { kind: 'submenu', id: 'edit-measurements', label: 'Edit measurements', items: buildEditMenu() }
+    if (source === 'image') {
+      // Telerad keeps a small menu on a measurement (RadiAnt shows a tool-specific one here).
+      const sel = selectedDeletable()
+      return [
+        {
+          kind: 'item',
+          id: 'ctx-delete',
+          label: getShortcut('measure.deleteSelected').label,
+          shortcut: shortcutText('measure.deleteSelected'),
+          disabled: sel.unlocked.length === 0,
+          title: sel.unlocked.length === 0 ? 'Measurements by other users are read-only' : undefined,
+          onSelect: () => { runCommandRef.current('measure.deleteSelected') },
+        },
+        edit,
+      ]
+    }
+    // Measurements and tools ▾ (RadiAnt toolbar button #13), tools Telerad has, RadiAnt order.
+    const tools: MenuEntry[] = MEASURE_TOOL_MENU.map((id) => {
+      const sc = getShortcut(id)
+      return {
+        kind: 'item',
+        id,
+        label: sc.label,
+        shortcut: shortcutText(id),
+        telerad: sc.telerad,
+        checked: `tool.${tool}` === id,
+        onSelect: () => { runCommandRef.current(id) },
+      }
+    })
+    return [...tools, { kind: 'separator' }, edit]
+  }, [buildEditMenu, selectedDeletable, tool])
+
+  const measureMenuBtnRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     if (!active) return
@@ -1218,6 +1513,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement)?.isContentEditable) {
         return
       }
+      // An open menu owns the keyboard (↑ ↓ Enter Esc).
+      if (isPopupMenuOpen()) return
       if (e.key === 'Escape' || e.key === 'Esc') {
         e.preventDefault()
         e.stopPropagation()
@@ -1235,50 +1532,24 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         }
         return
       }
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (deleteSelectedMeasurements()) {
-          e.preventDefault()
-          return
-        }
-      }
-      if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === 'ArrowRight') stepFrame(1)
-      if (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'ArrowLeft') stepFrame(-1)
-      if (e.key === ' ' && hasMultiFrame) {
+      // One table for every key (viewerShortcuts.ts). Modifiers must match exactly, so Ctrl+C no
+      // longer selects the Cobb tool and Ctrl+Del is not plain Del.
+      const shortcut = findShortcut(e)
+      if (!shortcut) return
+      if (runCommandRef.current(shortcut.id)) {
         e.preventDefault()
-        setPlaying((p) => !p)
+        e.stopPropagation()
       }
-      if (e.key === 'i' || e.key === 'I') setInvert((v) => !v)
-      if (e.key === 'r' || e.key === 'R') resetView()
-      if (e.key === '+' || e.key === '=') zoomBy(ZOOM_STEP)
-      if (e.key === '-' || e.key === '_') zoomBy(1 / ZOOM_STEP)
-      if (e.key === '0') fitToWindow()
-      if (e.key === '[') rotateBy(-90)
-      if (e.key === ']') rotateBy(90)
-      if (e.key === 'l' || e.key === 'L') setTool('length')
-      if (e.key === 'a' || e.key === 'A') setTool('angle')
-      if (e.key === 'c' || e.key === 'C') setTool('cobb')
-      if (e.key === 'e' || e.key === 'E') setTool('ellipse')
-      if (e.key === 'h' || e.key === 'H') setTool('probe')
-      if (e.key === 'k' || e.key === 'K') void toggleKeyImageRef.current()
-      if (e.key === 'w' || e.key === 'W') setTool('wwwc')
-      if (e.key === 'z' || e.key === 'Z') setTool('zoom')
-      if (e.key === 'p' || e.key === 'P') setTool('pan')
     }
-    // Capture so Esc still reaches us while Cornerstone is mid-draw.
+    // Capture so Esc still reaches us while Cornerstone is mid-draw, and so Ctrl+Shift+- / + are
+    // taken before the browser zooms the page.
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [
     active,
-    stepFrame,
-    hasMultiFrame,
-    resetView,
-    zoomBy,
-    fitToWindow,
-    rotateBy,
     deleteSelectedMeasurements,
     deleteLastMeasurement,
     cancelUnfinishedMeasurement,
-    refreshAnnotations,
     tool,
   ])
 
@@ -1293,14 +1564,32 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
 
   const tools = showToolbar ? (
     <div className="viewport-tools" role="toolbar" aria-label="Viewport tools">
-      <button className={`btn secondary ${tool === 'wwwc' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('wwwc')}>W/L</button>
-      <button className={`btn secondary ${tool === 'zoom' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('zoom')}>Zoom</button>
-      <button className={`btn secondary ${tool === 'pan' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('pan')}>Pan</button>
-      <button className={`btn secondary ${tool === 'length' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('length')} title="Length (L)">Length</button>
-      <button className={`btn secondary ${tool === 'angle' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('angle')} title="Angle: click 3 points (A)">Angle</button>
-      <button className={`btn secondary ${tool === 'cobb' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('cobb')} title="Cobb angle: draw two lines (C)">Cobb</button>
-      <button className={`btn secondary ${tool === 'ellipse' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('ellipse')} title="Ellipse ROI: area and mean/min/max density (E)">Ellipse</button>
-      <button className={`btn secondary ${tool === 'probe' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('probe')} title="Density at a point, HU on CT (H)">HU</button>
+      <button className={`btn secondary ${tool === 'wwwc' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('wwwc')} title={shortcutTitle('tool.wwwc')}>W/L</button>
+      <button className={`btn secondary ${tool === 'zoom' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('zoom')} title={shortcutTitle('tool.zoom')}>Zoom</button>
+      <button className={`btn secondary ${tool === 'pan' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('pan')} title={shortcutTitle('tool.pan')}>Pan</button>
+      <div className="measure-group" role="group" aria-label="Measurements and tools">
+        <button className={`btn secondary ${tool === 'length' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('length')} title={shortcutTitle('tool.length')}>Length</button>
+        <button className={`btn secondary ${tool === 'angle' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('angle')} title={`Angle: click 3 points (${shortcutText('tool.angle')})`}>Angle</button>
+        <button className={`btn secondary ${tool === 'cobb' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('cobb')} title={`Cobb angle: draw two lines (${shortcutText('tool.cobb')})`}>Cobb</button>
+        <button className={`btn secondary ${tool === 'ellipse' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('ellipse')} title={`Ellipse ROI: area and mean/min/max density (${shortcutText('tool.ellipse')})`}>Ellipse</button>
+        <button className={`btn secondary ${tool === 'probe' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('probe')} title={`Density at a point, HU on CT (${shortcutText('tool.probe')})`}>HU</button>
+        <button
+          ref={measureMenuBtnRef}
+          className={`btn secondary tool-caret ${ctxMenu?.source === 'toolbar' ? 'open' : ''}`}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={ctxMenu?.source === 'toolbar'}
+          aria-label="Measurements and tools"
+          title="Measurements and tools"
+          onClick={(e) => {
+            if (ctxMenu?.source === 'toolbar') { setCtxMenu(null); return }
+            const r = e.currentTarget.getBoundingClientRect()
+            setCtxMenu({ clientX: r.left, clientY: r.bottom + 2, source: 'toolbar', keyboard: e.detail === 0 })
+          }}
+        >
+          ▾
+        </button>
+      </div>
       {persist?.canEdit && (
         <button
           className={`btn secondary ${currentKeyImage ? 'active-tool' : ''}`}
@@ -1317,7 +1606,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         <button
           className="btn secondary"
           type="button"
-          title="Delete selected measurement (Delete)"
+          title={shortcutTitle('measure.deleteSelected')}
           onClick={() => deleteSelectedMeasurements()}
         >
           Delete
@@ -1428,23 +1717,15 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         {saveError && <div className="hud-warn">⚠ Not saved — check connection</div>}
       </div>
       {ctxMenu && (
-        <div
-          className="viewport-ctx-menu"
-          role="menu"
-          style={{ left: ctxMenu.clientX, top: ctxMenu.clientY }}
-          onClick={(e) => e.stopPropagation()}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              deleteAnnotationUids([ctxMenu.annotationUID])
-            }}
-          >
-            Delete
-          </button>
-        </div>
+        <PopupMenu
+          items={menuItems(ctxMenu.source)}
+          x={ctxMenu.clientX}
+          y={ctxMenu.clientY}
+          label={ctxMenu.source === 'toolbar' ? 'Measurements and tools' : 'Measurement'}
+          focusFirst={ctxMenu.keyboard}
+          trigger={ctxMenu.source === 'toolbar' ? measureMenuBtnRef.current : null}
+          onClose={() => setCtxMenu(null)}
+        />
       )}
       {tools && toolsSlot ? createPortal(tools, toolsSlot) : null}
     </div>
