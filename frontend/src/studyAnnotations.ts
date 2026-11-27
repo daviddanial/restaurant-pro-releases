@@ -80,9 +80,35 @@ export async function saveMeasurement(studyId: string, id: string, body: {
 }
 
 export async function deleteMeasurement(studyId: string, id: string): Promise<void> {
-  await api(`/api/studies/${studyId}/measurements/${id}`, { method: 'DELETE' })
+  // keepalive: a delete committed while the page unloads (Undo window closing) still completes.
+  await api(`/api/studies/${studyId}/measurements/${id}`, { method: 'DELETE', keepalive: true })
   const cache = measurementCache.get(studyId)
   if (cache) (await cache).delete(id)
+}
+
+/**
+ * Take measurements out of the session cache (deleted on screen, server delete pending Undo),
+ * so other panes and series changes do not draw them again. Returns the rows for `restore…`.
+ */
+export async function evictCachedMeasurements(studyId: string, ids: string[]): Promise<SavedMeasurement[]> {
+  const cache = measurementCache.get(studyId)
+  if (!cache) return []
+  const map = await cache.catch(() => null)
+  if (!map) return []
+  const rows: SavedMeasurement[] = []
+  for (const id of ids) {
+    const row = map.get(id)
+    if (row) { rows.push(row); map.delete(id) }
+  }
+  return rows
+}
+
+/** Undo of `evictCachedMeasurements`. */
+export async function restoreCachedMeasurements(studyId: string, rows: SavedMeasurement[]): Promise<void> {
+  const cache = measurementCache.get(studyId)
+  if (!cache || rows.length === 0) return
+  const map = await cache.catch(() => null)
+  if (map) for (const row of rows) map.set(row.id, row)
 }
 
 /** Fresh list (report editor): bypasses and refreshes the cache. */
