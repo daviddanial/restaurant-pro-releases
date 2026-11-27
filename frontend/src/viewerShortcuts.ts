@@ -52,6 +52,7 @@ export type ShortcutId =
   | 'nav.firstSeries'
   | 'nav.lastSeries'
   | 'nav.cine'
+  | 'sync.toggle'
   // Transformations ▾
   | 'transform.rotateCcw'
   | 'transform.rotateCw'
@@ -141,6 +142,7 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
   { id: 'nav.firstSeries', label: 'First series', combos: [k('Home')], group: 'Images and series' },
   { id: 'nav.lastSeries', label: 'Last series', combos: [k('End')], group: 'Images and series' },
   { id: 'nav.cine', label: 'Cine (play / pause)', combos: [k('Space')], group: 'Images and series' },
+  { id: 'sync.toggle', label: 'Toggle series synchronization', combos: [k('F5')], group: 'Images and series' },
 
   { id: 'transform.rotateCcw', label: 'Rotate 90° CCW', combos: [k('BracketLeft', ctrl), k('BracketLeft')], group: 'Transformations' },
   { id: 'transform.rotateCw', label: 'Rotate 90° CW', combos: [k('BracketRight', ctrl), k('BracketRight')], group: 'Transformations' },
@@ -194,7 +196,6 @@ export const PLANNED_SHORTCUTS: readonly { keys: string; label: string; card: st
   { keys: '1 – 7', label: 'Window presets (CT Abdomen … CT Lungs)', card: 'W/L presets' },
   { keys: 'F11', label: 'Negative', card: 'W/L presets' },
   { keys: 'Ctrl+F11', label: 'Custom window', card: 'W/L presets' },
-  { keys: 'F5', label: 'Toggle series synchronization', card: 'Series sync' },
   { keys: 'F12', label: 'Toggle annotations', card: 'Annotations' },
   { keys: 'Shift+F12', label: 'Hide patient data', card: 'Annotations' },
   { keys: 'Alt+F12', label: 'Hide measurements', card: 'Annotations' },

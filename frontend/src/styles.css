@@ -2822,3 +2822,16 @@ a.btn-report:focus-visible {
   background: rgba(13, 148, 136, 0.25);
   color: #99f6e4;
 }
+
+/* Series synchronization control (RadiAnt "Toggle series synchronization", F5) */
+.sync-control { display: inline-flex; align-items: center; gap: 0.1rem; }
+.sync-btn { position: relative; display: inline-flex; align-items: center; padding: 0.3rem 0.55rem; }
+.sync-btn:disabled { opacity: 0.45; cursor: default; }
+.sync-badge {
+  position: absolute;
+  right: 0.12rem;
+  bottom: 0.02rem;
+  font: 700 0.62rem/1 var(--font);
+}
+.sync-badge-auto { color: #4ade80; }
+.sync-badge-manual { color: #f87171; }
