@@ -2,6 +2,7 @@ import { OrderFlags } from '../components/OrderFlags'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
+import { seriesStepTarget, type SeriesStep } from '../viewerShortcuts'
 import { MeasurementUndoToast } from '../components/MeasurementUndoToast'
 import { DicomViewport, type DicomViewportHandle, type ViewportPersistence } from '../components/DicomViewport'
 import { useAuth } from '../auth'
@@ -332,16 +333,24 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     setPriorInstanceIdx(0)
   }, [compareSeries, priorDetail])
 
+  /**
+   * Last image shown per pane and series: going back to a series returns to where the reader was
+   * (RadiAnt does this; checked 2026-11-27). Unseen series open at the first image.
+   */
+  const seriesPosRef = useRef(new Map<string, number>())
+
   const setSlotSeries = useCallback((slotId: string, seriesIdx: number) => {
     setSlots((prev) => prev.map((s) => (
-      s.id === slotId ? { ...s, seriesIdx, instanceIdx: 0 } : s
+      s.id === slotId ? { ...s, seriesIdx, instanceIdx: seriesPosRef.current.get(`${slotId}|${seriesIdx}`) ?? 0 } : s
     )))
   }, [])
 
   const setSlotInstance = useCallback((slotId: string, instanceIdx: number) => {
-    setSlots((prev) => prev.map((s) => (
-      s.id === slotId ? { ...s, instanceIdx } : s
-    )))
+    setSlots((prev) => prev.map((s) => {
+      if (s.id !== slotId) return s
+      seriesPosRef.current.set(`${slotId}|${s.seriesIdx}`, instanceIdx)
+      return { ...s, instanceIdx }
+    }))
   }, [])
 
   /** Show a key image in the active pane (left pane when comparing), with its window/level. */
@@ -376,6 +385,25 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     setSlotSeries(targetId, seriesIdx)
     setActiveSlotId(targetId)
   }, [mprMode, detail, comparing, activeSlot?.id, slots, setSlotSeries])
+
+  /** ←/→/Home/End in a pane (RadiAnt): previous/next/first/last series, stopping at the ends. */
+  const priorPosRef = useRef(new Map<number, number>())
+  const stepSeries = useCallback((slotId: string, step: SeriesStep) => {
+    if (slotId === 'prior') {
+      const count = priorDetail?.series.length ?? 0
+      const next = seriesStepTarget(priorSeriesIdx, count, step)
+      if (next === priorSeriesIdx) return
+      priorPosRef.current.set(priorSeriesIdx, priorInstanceIdx)
+      setPriorSeriesIdx(next)
+      setPriorInstanceIdx(priorPosRef.current.get(next) ?? 0)
+      return
+    }
+    const slot = slots.find((s) => s.id === slotId)
+    if (!detail || !slot) return
+    const next = seriesStepTarget(slot.seriesIdx, detail.series.length, step)
+    if (next !== slot.seriesIdx) setSlotSeries(slotId, next)
+  }, [detail, priorDetail, priorSeriesIdx, priorInstanceIdx, slots, setSlotSeries])
+  const openPrint = useCallback(() => setPrintOpen(true), [])
 
   const onSlotProgress = useCallback((sourceId: string, progress: { fraction: number; positionMm: number | null }) => {
     if (!syncScroll) return
@@ -730,6 +758,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                   onInstanceChange={(idx) => setSlotInstance(slots[0]?.id ?? 'slot-0', idx)}
                   onProgress={(progress) => onSlotProgress('current', progress)}
                   persist={persistBase}
+                  onSeriesStep={(step) => stepSeries(slots[0]?.id ?? 'slot-0', step)}
+                  onPrint={openPrint}
                 />
               </ViewportPane>
               <ViewportPane
@@ -758,6 +788,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                     onProgress={(progress) => onSlotProgress('prior', progress)}
                     active={activeSlotId === 'prior'}
                     showToolbar={activeSlotId === 'prior'}
+                    onSeriesStep={(step) => stepSeries('prior', step)}
+                    onPrint={openPrint}
                   />
                 ) : (
                   <div className="viewport">
@@ -793,6 +825,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                       onInstanceChange={(idx) => setSlotInstance(slot.id, idx)}
                       onProgress={(progress) => onSlotProgress(slot.id, progress)}
                       persist={persistBase}
+                      onSeriesStep={(step) => stepSeries(slot.id, step)}
+                      onPrint={openPrint}
                     />
                   </ViewportPane>
                 )
@@ -841,6 +875,8 @@ function SlotViewport({
   onInstanceChange,
   onProgress,
   persist,
+  onSeriesStep,
+  onPrint,
 }: {
   detail: StudyDetail
   slot: ViewportSlot
@@ -850,6 +886,8 @@ function SlotViewport({
   viewportRef: Ref<DicomViewportHandle>
   onInstanceChange: (idx: number) => void
   onProgress: (progress: { fraction: number; positionMm: number | null }) => void
+  onSeriesStep: (step: SeriesStep) => void
+  onPrint: () => void
 }) {
   const study = detail.study
   const series = detail.series[slot.seriesIdx]
@@ -891,6 +929,8 @@ function SlotViewport({
       showToolbar={showToolbar}
       persist={persist ? { ...persist, seriesDescription: series.seriesDescription } : null}
       windowOverride={slot.wl ?? null}
+      onSeriesStep={onSeriesStep}
+      onPrint={onPrint}
     />
   )
 }

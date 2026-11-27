@@ -2756,3 +2756,69 @@ a.btn-report:focus-visible {
 .stack > * { min-width: 0; }
 .stack > .panel .table td { overflow-wrap: anywhere; }
 .proc-tools .check-line { white-space: nowrap; font-weight: 500; }
+
+/* Keyboard shortcuts cheat sheet (F1 / ?) */
+.shortcut-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(2, 6, 23, 0.6);
+}
+.shortcut-sheet {
+  width: min(1100px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  background: #0f172a;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  padding: 1rem 1.25rem 1.25rem;
+}
+.shortcut-sheet header {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+.shortcut-sheet header h2 { margin: 0; font-size: 1.1rem; }
+.shortcut-sheet header p { margin: 0; flex: 1; font-size: 0.8rem; color: #94a3b8; }
+.shortcut-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 1rem 1.5rem;
+}
+.shortcut-sheet h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #5eead4;
+}
+.shortcut-sheet table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+.shortcut-sheet td { padding: 0.22rem 0; border-bottom: 1px solid #1e293b; vertical-align: top; }
+.shortcut-sheet tr.planned td { color: #64748b; }
+.shortcut-keys { text-align: right; white-space: nowrap; }
+.shortcut-keys kbd {
+  display: inline-block;
+  margin-left: 0.25rem;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid #334155;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: #1e293b;
+  font: 0.72rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #e2e8f0;
+}
+.shortcut-tag {
+  margin-left: 0.4rem;
+  font-size: 0.65rem;
+  padding: 0 0.3rem;
+  border-radius: 4px;
+  background: rgba(13, 148, 136, 0.25);
+  color: #99f6e4;
+}

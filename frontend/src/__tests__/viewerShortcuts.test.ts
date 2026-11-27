@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   EDIT_MEASUREMENTS_MENU,
   MEASURE_TOOL_MENU,
+  TRANSFORMATIONS_MENU,
+  ZOOM_MENU,
+  seriesStepTarget,
   VIEWER_SHORTCUTS,
   comboMatches,
   comboText,
@@ -53,6 +56,66 @@ describe('Edit measurements › matches RadiAnt 2026.1', () => {
   })
 })
 
+describe('RadiAnt 2026.1 menus and keys (checked 2026-11-27)', () => {
+  const rows = (table: readonly string[]) => table.map((id) => (id === '-' ? '-' : `${getShortcut(id as never).label} | ${shortcutText(id as never, false)}`))
+
+  it('Transformations ▾ matches RadiAnt (Ctrl+[ is counter-clockwise)', () => {
+    expect(rows(TRANSFORMATIONS_MENU)).toEqual([
+      'Rotate 90° CCW | Ctrl+[',
+      'Rotate 90° CW | Ctrl+]',
+      'Rotate 180° | ',
+      '-',
+      'Flip horizontal | Ctrl+Shift+[',
+      'Flip vertical | Ctrl+Shift+]',
+      '-',
+      'Clear transformations | Ctrl+Shift+\\',
+    ])
+  })
+
+  it('Zoom ▾ matches RadiAnt', () => {
+    expect(rows(ZOOM_MENU)).toEqual([
+      'Fill viewport | Ctrl+0',
+      '-',
+      '100% | Ctrl+1',
+      '200% | Ctrl+2',
+      '400% | Ctrl+3',
+      '800% | Ctrl+4',
+      '-',
+      'Zoom in | Ctrl++',
+      'Zoom out | Ctrl+-',
+    ])
+  })
+
+  it('arrows, pages, Home/End, M, B, F1, Ctrl+P', () => {
+    const id = (code: string, mods: Partial<Omit<KeyLike, 'code'>> = {}) => findShortcut(key(code, mods), false)?.id
+    expect(id('ArrowUp')).toBe('nav.prevImage')
+    expect(id('ArrowDown')).toBe('nav.nextImage')
+    expect(id('ArrowLeft')).toBe('nav.prevSeries')
+    expect(id('ArrowRight')).toBe('nav.nextSeries')
+    expect(id('PageUp')).toBe('nav.skipBack')
+    expect(id('PageDown')).toBe('nav.skipForward')
+    expect(id('Home')).toBe('nav.firstSeries')
+    expect(id('End')).toBe('nav.lastSeries')
+    expect(id('KeyM')).toBe('tool.pan')
+    expect(id('KeyB')).toBe('tool.browse')
+    expect(id('KeyP')).toBeUndefined() // RadiAnt P = Pencil (not built); Pan moved to M
+    expect(id('F1')).toBe('help.online')
+    expect(id('Slash', { shiftKey: true })).toBe('help.shortcuts')
+    expect(shortcutText('help.shortcuts', false)).toBe('?')
+    expect(id('BracketLeft')).toBe('transform.rotateCcw') // plain [ kept for Telerad users
+    expect(id('Digit0')).toBe('zoom.fill')
+  })
+
+  it('series steps stop at the ends like RadiAnt', () => {
+    expect(seriesStepTarget(2, 6, 'next')).toBe(3)
+    expect(seriesStepTarget(5, 6, 'next')).toBe(5)
+    expect(seriesStepTarget(0, 6, 'prev')).toBe(0)
+    expect(seriesStepTarget(3, 6, 'first')).toBe(0)
+    expect(seriesStepTarget(3, 6, 'last')).toBe(5)
+    expect(seriesStepTarget(0, 0, 'next')).toBe(0)
+  })
+})
+
 describe('key matching', () => {
   it('Ctrl+C does not select the Cobb tool; plain C still does', () => {
     expect(findShortcut(key('KeyC', { ctrlKey: true }), false)?.id).toBe('measure.copySelected')
@@ -65,6 +128,7 @@ describe('key matching', () => {
     expect(findShortcut(key('KeyL', { shiftKey: true }), false)).toBeUndefined()
     expect(findShortcut(key('KeyL', { metaKey: true }), false)).toBeUndefined()
     expect(findShortcut(key('KeyR', { ctrlKey: true }), false)).toBeUndefined() // browser reload stays
+    expect(findShortcut(key('KeyP', { ctrlKey: true }), false)?.id).toBe('file.print')
   })
 
   it('tells the four Delete variants apart', () => {
@@ -75,12 +139,14 @@ describe('key matching', () => {
     expect(findShortcut(key('Delete', { shiftKey: true }), false)?.id).toBe('measure.deleteVisible')
   })
 
-  it('font size on Ctrl+Shift+- / Ctrl+Shift+= (and numpad); plain +/- still zoom', () => {
+  it('font size on Ctrl+Shift+- / Ctrl+Shift+= (and numpad); Ctrl+ +/- and plain +/- zoom', () => {
     expect(findShortcut(key('Minus', { ctrlKey: true, shiftKey: true }), false)?.id).toBe('measure.fontSmaller')
     expect(findShortcut(key('Equal', { ctrlKey: true, shiftKey: true }), false)?.id).toBe('measure.fontLarger')
     expect(findShortcut(key('NumpadAdd', { ctrlKey: true, shiftKey: true }), false)?.id).toBe('measure.fontLarger')
-    expect(findShortcut(key('Equal', { shiftKey: true }), false)?.id).toBe('view.zoomIn')
-    expect(findShortcut(key('Minus'), false)?.id).toBe('view.zoomOut')
+    expect(findShortcut(key('Equal', { ctrlKey: true }), false)?.id).toBe('zoom.in')
+    expect(findShortcut(key('Minus', { ctrlKey: true }), false)?.id).toBe('zoom.out')
+    expect(findShortcut(key('Equal', { shiftKey: true }), false)?.id).toBe('zoom.in')
+    expect(findShortcut(key('Minus'), false)?.id).toBe('zoom.out')
   })
 
   it('Shift+Alt+D duplicates in the series', () => {

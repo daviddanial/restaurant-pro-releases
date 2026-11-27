@@ -25,9 +25,16 @@ export type MenuEntry =
   | { kind: 'separator' }
   | { kind: 'submenu'; id: string; label: string; disabled?: boolean; items: MenuEntry[] }
 
-/** True while any popup menu is open: viewer shortcuts stand down so Esc/Del act on the menu. */
+/** True while any popup menu or viewer dialog is open: viewer shortcuts stand down so Esc/Del act on it. */
 let openMenuCount = 0
 export const isPopupMenuOpen = () => openMenuCount > 0
+
+/** Dialogs over the viewer (shortcut sheet…) hold the viewer keys too. Returns the release function. */
+export function holdViewerKeys(): () => void {
+  openMenuCount++
+  let released = false
+  return () => { if (!released) { released = true; openMenuCount-- } }
+}
 
 const SUBMENU_HOVER_MS = 150
 const MARGIN = 4

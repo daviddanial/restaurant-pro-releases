@@ -44,3 +44,26 @@ Edge and Firefox: not tested yet.
 - Plan: compute ellipse statistics over the inside pixels in `roiStats.ts` (already planned in this card for
   unloaded slices) and use it for the label when Cornerstone returns no stats. Test: ellipse half outside
   the image → values equal RadiAnt's on the same slice (±0.1 HU), pixel count = inside pixels.
+
+## Card 00 — Shortcut map (done, FR-VW-020)
+
+RadiAnt 2026.1, observed 2026-11-27 (P04):
+
+- **Card text was wrong on rotation:** RadiAnt's Transformations ▾ reads *Rotate 90° CCW Ctrl+[*, *Rotate 90° CW
+  Ctrl+]* (HUD `R: 90° CCW` after Ctrl+[, spine moves right). Then *Rotate 180°* (no key), *Flip horizontal
+  Ctrl+Shift+[*, *Flip vertical Ctrl+Shift+]*, *Clear transformations Ctrl+Shift+\*. Flip H then V shows `R: 180°`.
+- **Card text was wrong on Fit:** Zoom ▾ has *Fill viewport Ctrl+0*, then 100/200/400/800 % on Ctrl+1–4,
+  Zoom in Ctrl++, Zoom out Ctrl+-.
+- ←/→ = previous/next series, stopping at the first/last; Home/End = first/last series; Page Up/Down =
+  10 images, wrapping (from image 10, Page Up → 239). Returning to a series shows the image last seen there.
+- M = Pan image, B = Browse series. Browse drag: down = forward, sideways = nothing; RadiAnt accelerates
+  (10 px → 2 images, 100 px → 30, 200 px → 80). Telerad: fixed 1 image / 4 px — **acceleration left for card 4.2**.
+- Print ▾: *Print Ctrl+P*, *Print all Ctrl+Shift+P*. Online help ▾: *Online help F1*, *About RadiAnt Ctrl+F1*,
+  *Customize keyboard* (later).
+
+Telerad decisions: plain `[ ] + - 0 R I K H` kept as extras (no RadiAnt conflict found; 0 moves when W/L
+presets take it). HUD zoom now shows true magnification (screen px per image px), so Fit reads e.g. 136 %.
+
+Real keyboard, Chrome 154 / Ubuntu: Ctrl+1–4, Ctrl+0, Ctrl+-, Ctrl++ reach the viewer (no tab switch, no page
+zoom); Ctrl+P opens Telerad's print preview, not Chrome's print dialog; F1 opens the cheat sheet.
+Fixed along the way: Esc did not close Print preview / Share dialog (viewer Esc handler swallowed it) — pre-existing.
