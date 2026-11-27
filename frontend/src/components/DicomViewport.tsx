@@ -60,14 +60,18 @@ import {
 } from '../spatialSync'
 import { useViewerToolsSlot } from '../viewerToolsSlot'
 import { PopupMenu, isPopupMenuOpen, type MenuEntry } from './PopupMenu'
+import { ShortcutSheet } from './ShortcutSheet'
 import {
   EDIT_MEASUREMENTS_MENU,
   MEASURE_TOOL_MENU,
+  TRANSFORMATIONS_MENU,
+  ZOOM_MENU,
   findShortcut,
   getShortcut,
   shortcutText,
   shortcutTitle,
   type ShortcutId,
+  type SeriesStep,
 } from '../viewerShortcuts'
 import {
   ellipseTextLines,
@@ -80,7 +84,14 @@ import {
 } from '../measurementStyle'
 import { registerDelete, commitPendingDeletes } from '../measurementUndo'
 
-type CtxMenu = { clientX: number; clientY: number; annotationUID?: string; source: 'image' | 'toolbar'; keyboard?: boolean }
+type MenuSource = 'image' | 'measure' | 'transform' | 'zoom'
+const MENU_LABELS: Record<MenuSource, string> = {
+  image: 'Measurement',
+  measure: 'Measurements and tools',
+  transform: 'Transformations',
+  zoom: 'Zoom',
+}
+type CtxMenu = { clientX: number; clientY: number; annotationUID?: string; source: MenuSource; keyboard?: boolean }
 
 /** Page-wide request to every mounted pane (Shift+Del "Delete in all visible panels"). */
 const VISIBLE_PANES_EVENT = 'telerad:visible-measurements'
@@ -144,6 +155,10 @@ type Props = {
   persist?: ViewportPersistence | null
   /** Window/level to apply once the image is shown (e.g. after jumping to a key image). */
   windowOverride?: { center: number; width: number; key: string } | null
+  /** ←/→/Home/End: show another series in this pane (RadiAnt keys). */
+  onSeriesStep?: (step: SeriesStep) => void
+  /** Ctrl+P: open the page's print preview. */
+  onPrint?: () => void
 }
 
 export type ViewportPersistence = {
@@ -210,7 +225,24 @@ export type DicomViewportHandle = {
 }
 
 type MeasureTool = 'length' | 'angle' | 'cobb' | 'ellipse' | 'probe'
-type Tool = 'wwwc' | 'zoom' | 'pan' | MeasureTool
+/** 'browse' = RadiAnt "Browse series": left-drag up/down steps through the images. */
+type Tool = 'browse' | 'wwwc' | 'zoom' | 'pan' | MeasureTool
+
+/** Browse drag: one image per this many screen pixels (RadiAnt's slow-drag rate, no acceleration yet). */
+const BROWSE_PX_PER_IMAGE = 4
+
+/** RadiAnt-style transformation label: "R: 90° CW", "R: 180°", "R: 90° CCW", "F: H", "F: V". */
+export function transformLabel(rotation: number, flipH: boolean, flipV: boolean): string {
+  const r = ((Math.round(rotation) % 360) + 360) % 360
+  const parts: string[] = []
+  if (r === 90) parts.push('R: 90° CW')
+  else if (r === 180) parts.push('R: 180°')
+  else if (r === 270) parts.push('R: 90° CCW')
+  else if (r !== 0) parts.push(`R: ${r}°`)
+  if (flipH) parts.push('F: H')
+  if (flipV) parts.push('F: V')
+  return parts.join(' · ')
+}
 
 /** Measurement tools: drawn with the left button, selectable/deletable afterwards. */
 const MEASURE_TOOL_NAMES: Record<MeasureTool, string> = {
@@ -369,7 +401,13 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   showToolbar = true,
   persist = null,
   windowOverride = null,
+  onSeriesStep,
+  onPrint,
 }: Props, ref) {
+  const onSeriesStepRef = useRef(onSeriesStep)
+  onSeriesStepRef.current = onSeriesStep
+  const onPrintRef = useRef(onPrint)
+  onPrintRef.current = onPrint
   const toolsSlot = useViewerToolsSlot()
   const reactId = useId().replace(/:/g, '')
   const renderingEngineId = `telerad-re-${reactId}`
@@ -415,6 +453,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   const [zoomLevel, setZoomLevel] = useState(1)
   const [rotation, setRotation] = useState(0)
   const [flipped, setFlipped] = useState(false)
+  const [flippedV, setFlippedV] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const [selectedCount, setSelectedCount] = useState(0)
   const [ctxMenu, setCtxMenu] = useState<CtxMenu | null>(null)
   const ctxMenuRef = useRef<CtxMenu | null>(null)
@@ -500,10 +540,11 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       if (uid) annotation.state.removeAnnotation(uid)
     }
     const activeName =
-      next === 'wwwc' ? WindowLevelTool.toolName
-        : next === 'zoom' ? ZoomTool.toolName
-          : next === 'pan' ? PanTool.toolName
-            : MEASURE_TOOL_NAMES[next]
+      next === 'browse' ? null
+        : next === 'wwwc' ? WindowLevelTool.toolName
+          : next === 'zoom' ? ZoomTool.toolName
+            : next === 'pan' ? PanTool.toolName
+              : MEASURE_TOOL_NAMES[next]
 
     // setToolPassive only drops the primary binding, so tools that also own a
     // secondary/middle/wheel button stay half-active. Clear everything and
@@ -522,7 +563,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       }
     }
 
-    tg.setToolActive(activeName, { bindings: [{ mouseButton: Primary }] })
+    // Browse: the left button is handled by our own drag handler (guarded stepping).
+    if (activeName) tg.setToolActive(activeName, { bindings: [{ mouseButton: Primary }] })
     tg.setToolActive(ZoomTool.toolName, { bindings: [{ mouseButton: Secondary }] })
     tg.setToolActive(PanTool.toolName, { bindings: [{ mouseButton: Auxiliary }] })
 
@@ -655,8 +697,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         const onCamera = () => {
           const vp = getViewport()
           if (!vp) return
-          setZoomLevel(vp.getZoom())
-          setRotation(Math.round(vp.getRotation()) % 360)
+          setZoomLevel(readMagnificationRef.current(vp))
         }
 
         el.addEventListener(Enums.Events.STACK_NEW_IMAGE, onNewImage)
@@ -842,7 +883,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     if (!viewport || stack.length === 0) return
     const cur = viewport.getCurrentImageIdIndex()
     let next = cur + delta
-    if (!wrap && (next < 0 || next >= stack.length)) return
+    if (!wrap) next = Math.min(stack.length - 1, Math.max(0, next))
+    if (next === cur) return
     if (next < 0) next = stack.length - 1
     if (next >= stack.length) next = 0
     if (stepBusyRef.current) return
@@ -872,6 +914,60 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
   }, [ready, stepFrame])
+
+  // Browse series (B): left-drag up/down steps through the images. Uses the same guarded step as the
+  // wheel (one image request at a time, so slow links do not queue hundreds of downloads); the
+  // latest target wins once the pending image arrives.
+  const toolRef = useRef(tool)
+  toolRef.current = tool
+  useEffect(() => {
+    const el = elementRef.current
+    if (!el || !ready) return
+    let drag: { startY: number; startIndex: number; pointerId: number } | null = null
+    let target = -1
+    let busy = false
+    const go = () => {
+      const viewport = getViewport()
+      if (!viewport || busy || target < 0) return
+      if (viewport.getCurrentImageIdIndex() === target) return
+      busy = true
+      const want = target
+      viewport.setImageIdIndex(want)
+        .catch(() => { /* failed slice: keep browsing */ })
+        .finally(() => { busy = false; if (target !== want) go() })
+    }
+    const onDown = (e: PointerEvent) => {
+      if (toolRef.current !== 'browse' || e.button !== 0 || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return
+      const viewport = getViewport()
+      if (!viewport) return
+      drag = { startY: e.clientY, startIndex: viewport.getCurrentImageIdIndex(), pointerId: e.pointerId }
+      try { el.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+    }
+    const onMove = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.pointerId) return
+      const n = stackRef.current.length
+      if (n === 0) return
+      // RadiAnt: dragging down goes forward through the series; sideways does nothing.
+      const delta = Math.trunc((e.clientY - drag.startY) / BROWSE_PX_PER_IMAGE)
+      target = Math.min(n - 1, Math.max(0, drag.startIndex + delta))
+      go()
+    }
+    const onUp = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.pointerId) return
+      drag = null
+      try { el.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+    }
+    el.addEventListener('pointerdown', onDown)
+    el.addEventListener('pointermove', onMove)
+    el.addEventListener('pointerup', onUp)
+    el.addEventListener('pointercancel', onUp)
+    return () => {
+      el.removeEventListener('pointerdown', onDown)
+      el.removeEventListener('pointermove', onMove)
+      el.removeEventListener('pointerup', onUp)
+      el.removeEventListener('pointercancel', onUp)
+    }
+  }, [ready, getViewport])
 
   // How much of the series is in memory, for the loading bar.
   useEffect(() => {
@@ -918,41 +1014,93 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
 
   useImperativeHandle(ref, () => ({ goToFraction, goToPosition }), [goToFraction, goToPosition])
 
+  /**
+   * Magnification as RadiAnt means it: screen pixels per image pixel (100% = 1:1), using physical
+   * pixels so it matches on scaled displays.
+   */
+  const readMagnification = useCallback((viewport: Types.IStackViewport): number => {
+    const el = elementRef.current
+    const cam = viewport.getCamera()
+    const spacing = viewport.getImageData()?.spacing
+    const rowMm = spacing?.[1] || 1
+    if (!el || !cam.parallelScale || !el.clientHeight) return viewport.getZoom()
+    return (el.clientHeight * window.devicePixelRatio * rowMm) / (2 * cam.parallelScale)
+  }, [])
+
+  const readMagnificationRef = useRef(readMagnification)
+  readMagnificationRef.current = readMagnification
+
   const zoomBy = useCallback((factor: number) => {
     const viewport = getViewport()
     if (!viewport) return
     const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, viewport.getZoom() * factor))
     viewport.setZoom(next)
     viewport.render()
-    setZoomLevel(next)
-  }, [getViewport])
+    setZoomLevel(readMagnification(viewport))
+  }, [getViewport, readMagnification])
+
+  /** Zoom ▾ 100% / 200% / 400% / 800% (Ctrl+1–4): image pixels to screen pixels, centre kept. */
+  const setMagnification = useCallback((factor: number) => {
+    const viewport = getViewport()
+    const el = elementRef.current
+    const rowMm = viewport?.getImageData()?.spacing?.[1] || 1
+    if (!viewport || !el?.clientHeight) return
+    viewport.setCamera({ parallelScale: (el.clientHeight * window.devicePixelRatio * rowMm) / (2 * factor) })
+    viewport.render()
+    setZoomLevel(readMagnification(viewport))
+  }, [getViewport, readMagnification])
 
   const fitToWindow = useCallback(() => {
     const viewport = getViewport()
     if (!viewport) return
     viewport.resetCamera()
     viewport.render()
-    setZoomLevel(viewport.getZoom())
-  }, [getViewport])
+    setZoomLevel(readMagnification(viewport))
+  }, [getViewport, readMagnification])
 
+  /** Rotation and flips as the viewport has them now. */
+  const readPresentation = useCallback((viewport: Types.IStackViewport) => {
+    const p = viewport.getViewPresentation({ rotation: true, flipHorizontal: true, flipVertical: true })
+    return {
+      rotation: ((Math.round(p.rotation ?? viewport.getRotation()) % 360) + 360) % 360,
+      flipH: Boolean(p.flipHorizontal),
+      flipV: Boolean(p.flipVertical),
+    }
+  }, [])
+
+  const applyPresentation = useCallback((viewport: Types.IStackViewport, rotation: number, flipH: boolean, flipV: boolean) => {
+    // Flipped both ways is a 180° rotation; show it that way, as RadiAnt does ("R: 180°").
+    let r = rotation
+    if (flipH && flipV) { r += 180; flipH = false; flipV = false }
+    r = ((r % 360) + 360) % 360
+    viewport.setViewPresentation({ rotation: r, flipHorizontal: flipH, flipVertical: flipV })
+    viewport.render()
+    setRotation(r)
+    setFlipped(flipH)
+    setFlippedV(flipV)
+  }, [])
+
+  /** Positive = clockwise (Ctrl+] in RadiAnt), negative = counter-clockwise (Ctrl+[). */
   const rotateBy = useCallback((degrees: number) => {
     const viewport = getViewport()
     if (!viewport) return
-    const next = (((Math.round(viewport.getRotation()) + degrees) % 360) + 360) % 360
-    viewport.setViewPresentation({ rotation: next })
-    viewport.render()
-    setRotation(next)
-  }, [getViewport])
+    const p = readPresentation(viewport)
+    applyPresentation(viewport, p.rotation + degrees, p.flipH, p.flipV)
+  }, [getViewport, readPresentation, applyPresentation])
 
-  const toggleFlip = useCallback(() => {
+  const toggleFlip = useCallback((axis: 'h' | 'v' = 'h') => {
     const viewport = getViewport()
     if (!viewport) return
-    const current = viewport.getViewPresentation({ flipHorizontal: true })
-    const next = !current.flipHorizontal
-    viewport.setViewPresentation({ flipHorizontal: next })
-    viewport.render()
-    setFlipped(next)
-  }, [getViewport])
+    const p = readPresentation(viewport)
+    applyPresentation(viewport, p.rotation, axis === 'h' ? !p.flipH : p.flipH, axis === 'v' ? !p.flipV : p.flipV)
+  }, [getViewport, readPresentation, applyPresentation])
+
+  /** Clear transformations (Ctrl+Shift+\): rotation and flips only; window and zoom stay. */
+  const clearTransformations = useCallback(() => {
+    const viewport = getViewport()
+    if (!viewport) return
+    applyPresentation(viewport, 0, false, false)
+  }, [getViewport, applyPresentation])
 
   const resetView = useCallback(() => {
     const viewport = getViewport()
@@ -964,7 +1112,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     setInvert(false)
     setRotation(0)
     setFlipped(false)
-    setZoomLevel(viewport.getZoom())
+    setFlippedV(false)
+    setZoomLevel(readMagnification(viewport))
     const props = viewport.getProperties()
     if (props.voiRange) {
       const { windowWidth, windowCenter } = utilities.windowLevel.toWindowLevel(
@@ -973,7 +1122,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       )
       setWl({ center: windowCenter, width: windowWidth })
     }
-  }, [getViewport])
+  }, [getViewport, readMagnification])
 
   const refreshAnnotations = useCallback(() => {
     const viewport = getViewport()
@@ -1393,6 +1542,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   /** Run a viewer command. Returns false when it does not apply (the key keeps its browser default). */
   const runCommand = useCallback((id: ShortcutId): boolean => {
     switch (id) {
+      case 'tool.browse': setTool('browse'); return true
       case 'tool.wwwc': setTool('wwwc'); return true
       case 'tool.zoom': setTool('zoom'); return true
       case 'tool.pan': setTool('pan'); return true
@@ -1415,23 +1565,51 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       case 'measure.duplicatePanels':
       case 'measure.duplicateSeries':
         return false
-      case 'view.next': stepFrame(1); return true
-      case 'view.prev': stepFrame(-1); return true
-      case 'view.cine':
+      case 'nav.nextImage': stepFrame(1); return true
+      case 'nav.prevImage': stepFrame(-1); return true
+      // RadiAnt: Page Down / Page Up skip 10 images and wrap around like the arrows.
+      case 'nav.skipForward': stepFrame(10); return true
+      case 'nav.skipBack': stepFrame(-10); return true
+      case 'nav.nextSeries':
+      case 'nav.prevSeries':
+      case 'nav.firstSeries':
+      case 'nav.lastSeries': {
+        const step = ({ 'nav.nextSeries': 'next', 'nav.prevSeries': 'prev', 'nav.firstSeries': 'first', 'nav.lastSeries': 'last' } as const)[id]
+        if (!onSeriesStepRef.current) return false
+        onSeriesStepRef.current(step)
+        return true
+      }
+      case 'nav.cine':
         if (!hasMultiFrame) return false
         setPlaying((v) => !v)
         return true
       case 'view.invert': setInvert((v) => !v); return true
       case 'view.reset': resetView(); return true
-      case 'view.zoomIn': zoomBy(ZOOM_STEP); return true
-      case 'view.zoomOut': zoomBy(1 / ZOOM_STEP); return true
-      case 'view.fit': fitToWindow(); return true
-      case 'view.rotateLeft': rotateBy(-90); return true
-      case 'view.rotateRight': rotateBy(90); return true
+      case 'transform.rotateCcw': rotateBy(-90); return true
+      case 'transform.rotateCw': rotateBy(90); return true
+      case 'transform.rotate180': rotateBy(180); return true
+      case 'transform.flipH': toggleFlip('h'); return true
+      case 'transform.flipV': toggleFlip('v'); return true
+      case 'transform.clear': clearTransformations(); return true
+      case 'zoom.fill': fitToWindow(); return true
+      case 'zoom.100': setMagnification(1); return true
+      case 'zoom.200': setMagnification(2); return true
+      case 'zoom.400': setMagnification(4); return true
+      case 'zoom.800': setMagnification(8); return true
+      case 'zoom.in': zoomBy(ZOOM_STEP); return true
+      case 'zoom.out': zoomBy(1 / ZOOM_STEP); return true
+      case 'file.print':
+        if (!onPrintRef.current) return false
+        onPrintRef.current()
+        return true
+      case 'help.online':
+      case 'help.shortcuts':
+        setHelpOpen(true)
+        return true
       case 'view.keyImage': void toggleKeyImageRef.current(); return true
     }
   }, [deleteSelectedMeasurements, onCurrentImage, inThisSeries, bulkDelete, visiblePanes, stepFrame, hasMultiFrame,
-    resetView, zoomBy, fitToWindow, rotateBy])
+    resetView, zoomBy, fitToWindow, setMagnification, rotateBy, toggleFlip, clearTransformations])
   const runCommandRef = useRef(runCommand)
   runCommandRef.current = runCommand
 
@@ -1470,7 +1648,22 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         })
   }, [selectedDeletable, onCurrentImage, inThisSeries, visiblePanes])
 
-  const menuItems = useCallback((source: 'image' | 'toolbar'): MenuEntry[] => {
+  const commandItem = useCallback((id: ShortcutId, key: string, extra: Partial<MenuEntry & { kind: 'item' }> = {}): MenuEntry => ({
+    kind: 'item',
+    id: key,
+    label: getShortcut(id).label,
+    shortcut: shortcutText(id),
+    telerad: getShortcut(id).telerad,
+    ...extra,
+    onSelect: () => { runCommandRef.current(id) },
+  }), [])
+
+  const tableItems = useCallback((table: readonly (ShortcutId | '-')[]): MenuEntry[] =>
+    table.map((id, i): MenuEntry => (id === '-' ? { kind: 'separator' } : commandItem(id, `${id}-${i}`))), [commandItem])
+
+  const menuItems = useCallback((source: MenuSource): MenuEntry[] => {
+    if (source === 'transform') return tableItems(TRANSFORMATIONS_MENU)
+    if (source === 'zoom') return tableItems(ZOOM_MENU)
     const edit: MenuEntry = { kind: 'submenu', id: 'edit-measurements', label: 'Edit measurements', items: buildEditMenu() }
     if (source === 'image') {
       // Telerad keeps a small menu on a measurement (RadiAnt shows a tool-specific one here).
@@ -1502,9 +1695,28 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       }
     })
     return [...tools, { kind: 'separator' }, edit]
-  }, [buildEditMenu, selectedDeletable, tool])
+  }, [buildEditMenu, selectedDeletable, tool, tableItems])
 
-  const measureMenuBtnRef = useRef<HTMLButtonElement | null>(null)
+  const menuBtnRefs = useRef<Partial<Record<MenuSource, HTMLButtonElement | null>>>({})
+  const openMenuFrom = (source: MenuSource) => (e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (ctxMenu?.source === source) { setCtxMenu(null); return }
+    const r = e.currentTarget.getBoundingClientRect()
+    setCtxMenu({ clientX: r.left, clientY: r.bottom + 2, source, keyboard: e.detail === 0 })
+  }
+  const caret = (source: MenuSource) => (
+    <button
+      ref={(el) => { menuBtnRefs.current[source] = el }}
+      className={`btn secondary tool-caret ${ctxMenu?.source === source ? 'open' : ''}`}
+      type="button"
+      aria-haspopup="menu"
+      aria-expanded={ctxMenu?.source === source}
+      aria-label={MENU_LABELS[source]}
+      title={MENU_LABELS[source]}
+      onClick={openMenuFrom(source)}
+    >
+      ▾
+    </button>
+  )
 
   useEffect(() => {
     if (!active) return
@@ -1513,8 +1725,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement)?.isContentEditable) {
         return
       }
-      // An open menu owns the keyboard (↑ ↓ Enter Esc).
-      if (isPopupMenuOpen()) return
+      // An open menu or modal dialog (Print preview, Share…) owns the keyboard (↑ ↓ Enter Esc).
+      if (isPopupMenuOpen() || document.querySelector('[aria-modal="true"]')) return
       if (e.key === 'Escape' || e.key === 'Esc') {
         e.preventDefault()
         e.stopPropagation()
@@ -1564,6 +1776,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
 
   const tools = showToolbar ? (
     <div className="viewport-tools" role="toolbar" aria-label="Viewport tools">
+      <button className={`btn secondary ${tool === 'browse' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('browse')} title={`${shortcutTitle('tool.browse')}: drag up/down`}>Browse</button>
       <button className={`btn secondary ${tool === 'wwwc' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('wwwc')} title={shortcutTitle('tool.wwwc')}>W/L</button>
       <button className={`btn secondary ${tool === 'zoom' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('zoom')} title={shortcutTitle('tool.zoom')}>Zoom</button>
       <button className={`btn secondary ${tool === 'pan' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('pan')} title={shortcutTitle('tool.pan')}>Pan</button>
@@ -1573,22 +1786,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         <button className={`btn secondary ${tool === 'cobb' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('cobb')} title={`Cobb angle: draw two lines (${shortcutText('tool.cobb')})`}>Cobb</button>
         <button className={`btn secondary ${tool === 'ellipse' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('ellipse')} title={`Ellipse ROI: area and mean/min/max density (${shortcutText('tool.ellipse')})`}>Ellipse</button>
         <button className={`btn secondary ${tool === 'probe' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('probe')} title={`Density at a point, HU on CT (${shortcutText('tool.probe')})`}>HU</button>
-        <button
-          ref={measureMenuBtnRef}
-          className={`btn secondary tool-caret ${ctxMenu?.source === 'toolbar' ? 'open' : ''}`}
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={ctxMenu?.source === 'toolbar'}
-          aria-label="Measurements and tools"
-          title="Measurements and tools"
-          onClick={(e) => {
-            if (ctxMenu?.source === 'toolbar') { setCtxMenu(null); return }
-            const r = e.currentTarget.getBoundingClientRect()
-            setCtxMenu({ clientX: r.left, clientY: r.bottom + 2, source: 'toolbar', keyboard: e.detail === 0 })
-          }}
-        >
-          ▾
-        </button>
+        {caret('measure')}
       </div>
       {persist?.canEdit && (
         <button
@@ -1614,22 +1812,24 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       )}
       <button className={`btn secondary ${invert ? 'active-tool' : ''}`} type="button" onClick={() => setInvert((v) => !v)}>Invert</button>
       <div className="tool-group" role="group" aria-label="Zoom">
-        <button className="tool-btn" type="button" title="Zoom out (-)" aria-label="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>−</button>
-        <button className="tool-btn" type="button" title="Fit to window (0)" onClick={fitToWindow}>Fit</button>
-        <button className="tool-btn" type="button" title="Zoom in (+)" aria-label="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>+</button>
+        <button className="tool-btn" type="button" title={shortcutTitle('zoom.out')} aria-label="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>−</button>
+        <button className="tool-btn" type="button" title={shortcutTitle('zoom.fill')} onClick={fitToWindow}>Fit</button>
+        <button className="tool-btn" type="button" title={shortcutTitle('zoom.in')} aria-label="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>+</button>
+        {caret('zoom')}
       </div>
-      <div className="tool-group" role="group" aria-label="Rotate and flip">
-        <button className="tool-btn" type="button" title="Rotate left 90° ([)" aria-label="Rotate left" onClick={() => rotateBy(-90)}>↺</button>
-        <button className="tool-btn" type="button" title="Rotate right 90° (])" aria-label="Rotate right" onClick={() => rotateBy(90)}>↻</button>
+      <div className="tool-group" role="group" aria-label="Transformations">
+        <button className="tool-btn" type="button" title={shortcutTitle('transform.rotateCcw')} aria-label="Rotate 90° CCW" onClick={() => rotateBy(-90)}>↺</button>
+        <button className="tool-btn" type="button" title={shortcutTitle('transform.rotateCw')} aria-label="Rotate 90° CW" onClick={() => rotateBy(90)}>↻</button>
         <button
           className={`tool-btn ${flipped ? 'on' : ''}`}
           type="button"
-          title="Flip horizontal"
+          title={shortcutTitle('transform.flipH')}
           aria-pressed={flipped}
-          onClick={toggleFlip}
+          onClick={() => toggleFlip('h')}
         >
           ⇋
         </button>
+        {caret('transform')}
       </div>
       <button className="btn secondary" type="button" onClick={() => stepFrame(-1)}>Prev</button>
       <button className="btn secondary" type="button" onClick={() => stepFrame(1)}>Next</button>
@@ -1674,6 +1874,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         })}
       </div>
       <span className="badge">{counterLabel}</span>
+      <button className="btn secondary" type="button" title={shortcutTitle('help.shortcuts')} aria-label="Keyboard shortcuts" onClick={() => setHelpOpen(true)}>?</button>
     </div>
   ) : null
 
@@ -1708,8 +1909,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         <div>{wl.width > 0 ? `W: ${Math.round(wl.width)}  L: ${Math.round(wl.center)}` : 'W/L: DICOM'}</div>
         <div>
           Zoom {Math.round(zoomLevel * 100)}%
-          {rotation ? ` · ${rotation}°` : ''}
-          {flipped ? ' · flipped' : ''}
+          {transformLabel(rotation, flipped, flippedV) ? ` · ${transformLabel(rotation, flipped, flippedV)}` : ''}
         </div>
         <div>{counterLabel}</div>
         {playing && <div>Cine {Math.round(fps)} fps</div>}
@@ -1721,12 +1921,13 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           items={menuItems(ctxMenu.source)}
           x={ctxMenu.clientX}
           y={ctxMenu.clientY}
-          label={ctxMenu.source === 'toolbar' ? 'Measurements and tools' : 'Measurement'}
+          label={MENU_LABELS[ctxMenu.source]}
           focusFirst={ctxMenu.keyboard}
-          trigger={ctxMenu.source === 'toolbar' ? measureMenuBtnRef.current : null}
+          trigger={ctxMenu.source === 'image' ? null : menuBtnRefs.current[ctxMenu.source] ?? null}
           onClose={() => setCtxMenu(null)}
         />
       )}
+      {helpOpen && <ShortcutSheet onClose={() => setHelpOpen(false)} />}
       {tools && toolsSlot ? createPortal(tools, toolsSlot) : null}
     </div>
   )

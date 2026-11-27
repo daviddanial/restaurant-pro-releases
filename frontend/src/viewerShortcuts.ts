@@ -21,9 +21,10 @@ export type KeyCombo = {
 
 export type ShortcutId =
   // tools (left mouse button)
+  | 'tool.browse'
   | 'tool.wwwc'
-  | 'tool.zoom'
   | 'tool.pan'
+  | 'tool.zoom'
   | 'tool.length'
   | 'tool.ellipse'
   | 'tool.angle'
@@ -41,72 +42,164 @@ export type ShortcutId =
   | 'measure.deleteVisible'
   | 'measure.fontSmaller'
   | 'measure.fontLarger'
-  // view
-  | 'view.next'
-  | 'view.prev'
-  | 'view.cine'
+  // images and series
+  | 'nav.prevImage'
+  | 'nav.nextImage'
+  | 'nav.skipBack'
+  | 'nav.skipForward'
+  | 'nav.prevSeries'
+  | 'nav.nextSeries'
+  | 'nav.firstSeries'
+  | 'nav.lastSeries'
+  | 'nav.cine'
+  // Transformations ▾
+  | 'transform.rotateCcw'
+  | 'transform.rotateCw'
+  | 'transform.rotate180'
+  | 'transform.flipH'
+  | 'transform.flipV'
+  | 'transform.clear'
+  // Zoom ▾
+  | 'zoom.fill'
+  | 'zoom.100'
+  | 'zoom.200'
+  | 'zoom.400'
+  | 'zoom.800'
+  | 'zoom.in'
+  | 'zoom.out'
+  // image, file, help
   | 'view.invert'
   | 'view.reset'
-  | 'view.zoomIn'
-  | 'view.zoomOut'
-  | 'view.fit'
-  | 'view.rotateLeft'
-  | 'view.rotateRight'
   | 'view.keyImage'
+  | 'file.print'
+  | 'help.online'
+  | 'help.shortcuts'
+
+export type ShortcutGroup = 'Tools' | 'Edit measurements' | 'Images and series' | 'Transformations' | 'Zoom' | 'Image' | 'Print and help'
 
 export type Shortcut = {
   id: ShortcutId
   /** Menu / tooltip text (RadiAnt wording where RadiAnt has the command). */
   label: string
-  /** Any of these combinations triggers the command. The first one is shown in menus. */
+  /** Any of these combinations triggers the command. The first one is shown in menus; [] = menu only. */
   combos: KeyCombo[]
+  group: ShortcutGroup
   /** Telerad addition with no RadiAnt equivalent (marked in menus). */
   telerad?: boolean
+  /** RadiAnt command whose feature is not built yet: listed (greyed) but the key does nothing. */
+  pending?: boolean
 }
 
 const k = (code: string, mods: Omit<KeyCombo, 'code'> = {}): KeyCombo => ({ code, ...mods })
+const ctrl = { ctrl: true }
+const ctrlShift = { ctrl: true, shift: true }
 
+/**
+ * Keys and wording checked side by side in RadiAnt 2026.1 (2026-11-27): Transformations ▾, Zoom ▾,
+ * Print ▾, Online help ▾ menus; ←/→ = series, PageUp/PageDown = 10 images (wrapping), Home/End =
+ * first/last series, M = Pan image, B = Browse series.
+ */
 export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
-  { id: 'tool.wwwc', label: 'Adjust image window', combos: [k('KeyW')] },
-  { id: 'tool.zoom', label: 'Zoom', combos: [k('KeyZ')] },
-  { id: 'tool.pan', label: 'Pan', combos: [k('KeyP')] },
-  { id: 'tool.length', label: 'Length', combos: [k('KeyL')] },
-  { id: 'tool.ellipse', label: 'Ellipse', combos: [k('KeyE')] },
-  { id: 'tool.angle', label: 'Angle', combos: [k('KeyA')] },
-  { id: 'tool.cobb', label: 'Cobb angle', combos: [k('KeyC')] },
-  { id: 'tool.probe', label: 'HU probe', combos: [k('KeyH')], telerad: true },
+  { id: 'tool.browse', label: 'Browse series', combos: [k('KeyB')], group: 'Tools' },
+  { id: 'tool.wwwc', label: 'Adjust image window', combos: [k('KeyW')], group: 'Tools' },
+  { id: 'tool.pan', label: 'Pan image', combos: [k('KeyM')], group: 'Tools' },
+  { id: 'tool.zoom', label: 'Zoom image', combos: [k('KeyZ')], group: 'Tools' },
+  { id: 'tool.length', label: 'Length', combos: [k('KeyL')], group: 'Tools' },
+  { id: 'tool.ellipse', label: 'Ellipse', combos: [k('KeyE')], group: 'Tools' },
+  { id: 'tool.angle', label: 'Angle', combos: [k('KeyA')], group: 'Tools' },
+  { id: 'tool.cobb', label: 'Cobb angle', combos: [k('KeyC')], group: 'Tools' },
+  { id: 'tool.probe', label: 'HU probe', combos: [k('KeyH')], group: 'Tools', telerad: true },
 
-  { id: 'measure.copySelected', label: 'Copy selected', combos: [k('KeyC', { ctrl: true })] },
-  { id: 'measure.copyAll', label: 'Copy all', combos: [k('KeyC', { ctrl: true, shift: true })] },
-  { id: 'measure.paste', label: 'Paste', combos: [k('KeyV', { ctrl: true })] },
-  { id: 'measure.duplicatePanels', label: 'Duplicate in other panels', combos: [k('KeyD', { ctrl: true, shift: true })] },
-  { id: 'measure.duplicateSeries', label: 'Duplicate in all images of the series', combos: [k('KeyD', { shift: true, alt: true })] },
-  { id: 'measure.deleteSelected', label: 'Delete selected', combos: [k('Delete'), k('Backspace')] },
-  { id: 'measure.deleteImage', label: 'Delete all in current image', combos: [k('Delete', { ctrl: true })] },
-  { id: 'measure.deleteSeries', label: 'Delete all in current series', combos: [k('Delete', { ctrl: true, shift: true })] },
-  { id: 'measure.deleteVisible', label: 'Delete in all visible panels', combos: [k('Delete', { shift: true })] },
+  { id: 'measure.copySelected', label: 'Copy selected', combos: [k('KeyC', ctrl)], group: 'Edit measurements', pending: true },
+  { id: 'measure.copyAll', label: 'Copy all', combos: [k('KeyC', ctrlShift)], group: 'Edit measurements', pending: true },
+  { id: 'measure.paste', label: 'Paste', combos: [k('KeyV', ctrl)], group: 'Edit measurements', pending: true },
+  { id: 'measure.duplicatePanels', label: 'Duplicate in other panels', combos: [k('KeyD', ctrlShift)], group: 'Edit measurements', pending: true },
+  { id: 'measure.duplicateSeries', label: 'Duplicate in all images of the series', combos: [k('KeyD', { shift: true, alt: true })], group: 'Edit measurements', pending: true },
+  { id: 'measure.deleteSelected', label: 'Delete selected', combos: [k('Delete'), k('Backspace')], group: 'Edit measurements' },
+  { id: 'measure.deleteImage', label: 'Delete all in current image', combos: [k('Delete', ctrl)], group: 'Edit measurements' },
+  { id: 'measure.deleteSeries', label: 'Delete all in current series', combos: [k('Delete', ctrlShift)], group: 'Edit measurements' },
+  { id: 'measure.deleteVisible', label: 'Delete in all visible panels', combos: [k('Delete', { shift: true })], group: 'Edit measurements' },
   {
     id: 'measure.fontSmaller',
     label: 'Decrease font size',
-    combos: [k('Minus', { ctrl: true, shift: true }), k('NumpadSubtract', { ctrl: true, shift: true })],
+    combos: [k('Minus', ctrlShift), k('NumpadSubtract', ctrlShift)],
+    group: 'Edit measurements',
   },
   {
     id: 'measure.fontLarger',
     label: 'Increase font size',
-    combos: [k('Equal', { ctrl: true, shift: true }), k('NumpadAdd', { ctrl: true, shift: true })],
+    combos: [k('Equal', ctrlShift), k('NumpadAdd', ctrlShift)],
+    group: 'Edit measurements',
   },
 
-  { id: 'view.next', label: 'Next image', combos: [k('ArrowDown'), k('ArrowRight'), k('PageDown')] },
-  { id: 'view.prev', label: 'Previous image', combos: [k('ArrowUp'), k('ArrowLeft'), k('PageUp')] },
-  { id: 'view.cine', label: 'Play / pause cine', combos: [k('Space')] },
-  { id: 'view.invert', label: 'Negative', combos: [k('KeyI')] },
-  { id: 'view.reset', label: 'Reset view', combos: [k('KeyR')] },
-  { id: 'view.zoomIn', label: 'Zoom in', combos: [k('Equal'), k('Equal', { shift: true }), k('NumpadAdd')] },
-  { id: 'view.zoomOut', label: 'Zoom out', combos: [k('Minus'), k('Minus', { shift: true }), k('NumpadSubtract')] },
-  { id: 'view.fit', label: 'Fit to window', combos: [k('Digit0'), k('Numpad0')] },
-  { id: 'view.rotateLeft', label: 'Rotate left 90°', combos: [k('BracketLeft')] },
-  { id: 'view.rotateRight', label: 'Rotate right 90°', combos: [k('BracketRight')] },
-  { id: 'view.keyImage', label: 'Mark key image', combos: [k('KeyK')], telerad: true },
+  { id: 'nav.prevImage', label: 'Previous image', combos: [k('ArrowUp')], group: 'Images and series' },
+  { id: 'nav.nextImage', label: 'Next image', combos: [k('ArrowDown')], group: 'Images and series' },
+  { id: 'nav.skipBack', label: 'Skip images back', combos: [k('PageUp')], group: 'Images and series' },
+  { id: 'nav.skipForward', label: 'Skip images forward', combos: [k('PageDown')], group: 'Images and series' },
+  { id: 'nav.prevSeries', label: 'Previous series', combos: [k('ArrowLeft')], group: 'Images and series' },
+  { id: 'nav.nextSeries', label: 'Next series', combos: [k('ArrowRight')], group: 'Images and series' },
+  { id: 'nav.firstSeries', label: 'First series', combos: [k('Home')], group: 'Images and series' },
+  { id: 'nav.lastSeries', label: 'Last series', combos: [k('End')], group: 'Images and series' },
+  { id: 'nav.cine', label: 'Cine (play / pause)', combos: [k('Space')], group: 'Images and series' },
+
+  { id: 'transform.rotateCcw', label: 'Rotate 90° CCW', combos: [k('BracketLeft', ctrl), k('BracketLeft')], group: 'Transformations' },
+  { id: 'transform.rotateCw', label: 'Rotate 90° CW', combos: [k('BracketRight', ctrl), k('BracketRight')], group: 'Transformations' },
+  { id: 'transform.rotate180', label: 'Rotate 180°', combos: [], group: 'Transformations' },
+  { id: 'transform.flipH', label: 'Flip horizontal', combos: [k('BracketLeft', ctrlShift)], group: 'Transformations' },
+  { id: 'transform.flipV', label: 'Flip vertical', combos: [k('BracketRight', ctrlShift)], group: 'Transformations' },
+  { id: 'transform.clear', label: 'Clear transformations', combos: [k('Backslash', ctrlShift)], group: 'Transformations' },
+
+  { id: 'zoom.fill', label: 'Fill viewport', combos: [k('Digit0', ctrl), k('Numpad0', ctrl), k('Digit0'), k('Numpad0')], group: 'Zoom' },
+  { id: 'zoom.100', label: '100%', combos: [k('Digit1', ctrl), k('Numpad1', ctrl)], group: 'Zoom' },
+  { id: 'zoom.200', label: '200%', combos: [k('Digit2', ctrl), k('Numpad2', ctrl)], group: 'Zoom' },
+  { id: 'zoom.400', label: '400%', combos: [k('Digit3', ctrl), k('Numpad3', ctrl)], group: 'Zoom' },
+  { id: 'zoom.800', label: '800%', combos: [k('Digit4', ctrl), k('Numpad4', ctrl)], group: 'Zoom' },
+  {
+    id: 'zoom.in',
+    label: 'Zoom in',
+    combos: [k('Equal', ctrl), k('NumpadAdd', ctrl), k('Equal'), k('Equal', { shift: true }), k('NumpadAdd')],
+    group: 'Zoom',
+  },
+  {
+    id: 'zoom.out',
+    label: 'Zoom out',
+    combos: [k('Minus', ctrl), k('NumpadSubtract', ctrl), k('Minus'), k('Minus', { shift: true }), k('NumpadSubtract')],
+    group: 'Zoom',
+  },
+
+  { id: 'view.invert', label: 'Negative', combos: [k('KeyI')], group: 'Image' },
+  { id: 'view.reset', label: 'Reset view (window, zoom, rotation)', combos: [k('KeyR')], group: 'Image', telerad: true },
+  { id: 'view.keyImage', label: 'Mark key image', combos: [k('KeyK')], group: 'Image', telerad: true },
+
+  { id: 'file.print', label: 'Print', combos: [k('KeyP', ctrl)], group: 'Print and help' },
+  { id: 'help.online', label: 'Online help', combos: [k('F1')], group: 'Print and help' },
+  { id: 'help.shortcuts', label: 'Keyboard shortcuts', combos: [k('Slash', { shift: true })], group: 'Print and help', telerad: true },
+]
+
+/** Menu tables (RadiAnt order, '-' = separator). */
+export const TRANSFORMATIONS_MENU: readonly (ShortcutId | '-')[] = [
+  'transform.rotateCcw', 'transform.rotateCw', 'transform.rotate180', '-',
+  'transform.flipH', 'transform.flipV', '-',
+  'transform.clear',
+]
+export const ZOOM_MENU: readonly (ShortcutId | '-')[] = [
+  'zoom.fill', '-', 'zoom.100', 'zoom.200', 'zoom.400', 'zoom.800', '-', 'zoom.in', 'zoom.out',
+]
+
+/**
+ * RadiAnt keys for features that belong to other cards. Listed in the cheat sheet as "coming" so a
+ * RadiAnt user sees the whole map; they do nothing yet.
+ */
+export const PLANNED_SHORTCUTS: readonly { keys: string; label: string; card: string }[] = [
+  { keys: '1 – 7', label: 'Window presets (CT Abdomen … CT Lungs)', card: 'W/L presets' },
+  { keys: 'F11', label: 'Negative', card: 'W/L presets' },
+  { keys: 'Ctrl+F11', label: 'Custom window', card: 'W/L presets' },
+  { keys: 'F5', label: 'Toggle series synchronization', card: 'Series sync' },
+  { keys: 'F12', label: 'Toggle annotations', card: 'Annotations' },
+  { keys: 'Shift+F12', label: 'Hide patient data', card: 'Annotations' },
+  { keys: 'Alt+F12', label: 'Hide measurements', card: 'Annotations' },
+  { keys: 'Ctrl+Alt+T', label: 'Show DICOM tags', card: 'DICOM tags' },
+  { keys: 'Ctrl+Shift+E', label: 'Generate time-intensity curve', card: 'Edit measurements' },
 ]
 
 const BY_ID = new Map(VIEWER_SHORTCUTS.map((s) => [s.id, s]))
@@ -162,6 +255,10 @@ export function findShortcut(e: KeyLike, mac = isMacPlatform()): Shortcut | unde
 
 const KEY_NAMES: Record<string, string> = {
   Delete: 'Del',
+  Backslash: '\\',
+  Slash: '/',
+  Home: 'Home',
+  End: 'End',
   Backspace: 'Backspace',
   Minus: '-',
   Equal: '+',
@@ -188,6 +285,7 @@ function keyName(code: string): string {
 
 /** "Ctrl+Shift+Del" as RadiAnt writes it (modifier order Ctrl, Shift, Alt). macOS shows ⌘. */
 export function comboText(combo: KeyCombo, mac = isMacPlatform()): string {
+  if (combo.code === 'Slash' && combo.shift && !combo.ctrl && !combo.alt) return '?'
   const parts: string[] = []
   if (combo.ctrl) parts.push(mac ? '⌘' : 'Ctrl')
   if (combo.shift) parts.push('Shift')
@@ -198,11 +296,24 @@ export function comboText(combo: KeyCombo, mac = isMacPlatform()): string {
 
 /** Text shown next to a menu entry / in a tooltip: the first combination of the shortcut. */
 export function shortcutText(id: ShortcutId, mac = isMacPlatform()): string {
-  return comboText(getShortcut(id).combos[0], mac)
+  const first = getShortcut(id).combos[0]
+  return first ? comboText(first, mac) : ''
 }
 
 /** "Length (L)" style tooltip. */
 export function shortcutTitle(id: ShortcutId, mac = isMacPlatform()): string {
   const s = getShortcut(id)
-  return `${s.label} (${comboText(s.combos[0], mac)})`
+  return s.combos[0] ? `${s.label} (${comboText(s.combos[0], mac)})` : s.label
+}
+
+/** Pure: where ←/→/Home/End go in a list of `count` series (RadiAnt stops at the ends). */
+export type SeriesStep = 'prev' | 'next' | 'first' | 'last'
+export function seriesStepTarget(current: number, count: number, step: SeriesStep): number {
+  if (count <= 0) return current
+  switch (step) {
+    case 'first': return 0
+    case 'last': return count - 1
+    case 'prev': return Math.max(0, current - 1)
+    case 'next': return Math.min(count - 1, current + 1)
+  }
 }
