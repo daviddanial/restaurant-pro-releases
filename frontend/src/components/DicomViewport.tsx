@@ -15,6 +15,7 @@ import {
   RenderingEngine,
   type Types,
   utilities,
+  metaData,
   getRenderingEngine,
   getRenderingEngines,
   eventTarget,
@@ -62,6 +63,14 @@ import {
   type WindowValues,
 } from '../wlPresets'
 import { CustomWindowDialog } from './CustomWindowDialog'
+import {
+  getClipboard,
+  placePoints,
+  setClipboard,
+  subscribeClipboard,
+  type ClipItem,
+  type Vec3 as ClipVec3,
+} from '../measurementClipboard'
 import {
   assignTool,
   browseImagesPerPixel,
@@ -1743,6 +1752,121 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     openMeasurementMenu(e.clientX, e.clientY)
   }, [openMeasurementMenu])
 
+  // ---------------------------------------------------------------- copy / paste (RadiAnt Ctrl+C / Ctrl+Shift+C / Ctrl+V)
+
+  const [clipCount, setClipCount] = useState(() => getClipboard().length)
+  useEffect(() => subscribeClipboard(() => setClipCount(getClipboard().length)), [])
+
+  /** Plane normal and origin of an image from its DICOM plane tags. */
+  const planeOf = (imageId: string): { normal: ClipVec3 | null; origin: ClipVec3 | null } => {
+    const p = metaData.get('imagePlaneModule', imageId) as {
+      rowCosines?: number[]; columnCosines?: number[]; imagePositionPatient?: number[]
+    } | undefined
+    const r = p?.rowCosines
+    const c = p?.columnCosines
+    const origin = p?.imagePositionPatient && p.imagePositionPatient.length >= 3
+      ? [p.imagePositionPatient[0], p.imagePositionPatient[1], p.imagePositionPatient[2]] as ClipVec3 : null
+    if (!r || !c || r.length < 3 || c.length < 3) return { normal: null, origin }
+    const n: ClipVec3 = [r[1] * c[2] - r[2] * c[1], r[2] * c[0] - r[0] * c[2], r[0] * c[1] - r[1] * c[0]]
+    const len = Math.hypot(n[0], n[1], n[2])
+    return { normal: len > 1e-9 ? [n[0] / len, n[1] / len, n[2] / len] : null, origin }
+  }
+
+  /** Clipboard items from these annotations (world + pixel positions). */
+  const toClipItems = useCallback((uids: string[]): ClipItem[] => {
+    const out: ClipItem[] = []
+    for (const uid of uids) {
+      const a = annotation.state.getAnnotation(uid) as unknown as {
+        metadata: Record<string, unknown> & { toolName?: string; referencedImageId?: string }
+        data: { handles?: Record<string, unknown> & { points?: number[][] }; label?: string }
+      } | undefined
+      const imageId = a?.metadata.referencedImageId
+      const pts = a?.data.handles?.points
+      if (!a?.metadata.toolName || !imageId || !pts?.length) continue
+      const { referencedImageId: _r, ...metadata } = a.metadata
+      void _r
+      const { points: _p, ...handles } = a.data.handles ?? {}
+      void _p
+      let image: [number, number][]
+      try { image = pts.map((p) => utilities.worldToImageCoords(imageId, p as Types.Point3) as [number, number]) } catch { continue }
+      out.push({
+        toolName: a.metadata.toolName,
+        metadata,
+        handles,
+        label: typeof a.data.label === 'string' ? a.data.label : '',
+        world: pts.map((p) => [p[0], p[1], p[2]] as ClipVec3),
+        image,
+        studyUid,
+        normal: planeOf(imageId).normal,
+      })
+    }
+    return out
+  }, [studyUid])
+
+  const copySelected = useCallback((): boolean => {
+    const names = new Set(Object.values(MEASURE_TOOL_NAMES))
+    const uids = annotation.selection.getAnnotationsSelected().filter((uid) =>
+      names.has(((annotation.state.getAnnotation(uid)?.metadata ?? {}) as { toolName?: string }).toolName ?? ''))
+    const clip = toClipItems(uids)
+    if (!clip.length) return false
+    setClipboard(clip)
+    return true
+  }, [toClipItems])
+
+  const uidsOnCurrentImage = useCallback((): string[] => {
+    const id = getViewport()?.getCurrentImageId()
+    const names = new Set(Object.values(MEASURE_TOOL_NAMES))
+    if (!id) return []
+    return annotation.state.getAllAnnotations()
+      .filter((a) => a.annotationUID && names.has((a.metadata as { toolName?: string }).toolName ?? '')
+        && (a.metadata as { referencedImageId?: string }).referencedImageId === id)
+      .map((a) => a.annotationUID!)
+  }, [getViewport])
+
+  /** Paste onto the image this pane shows; the copies are selected and saved like new drawings. */
+  const pasteMeasurements = useCallback((): boolean => {
+    const clip = getClipboard()
+    const el = elementRef.current
+    const viewport = getViewport()
+    const imageId = viewport?.getCurrentImageId()
+    if (!clip.length || !el || !viewport || !imageId) return false
+    const { normal, origin } = planeOf(imageId)
+    const cam = viewport.getCamera()
+    annotation.selection.deselectAnnotation()
+    const added: string[] = []
+    for (const item of clip) {
+      let points: ClipVec3[]
+      try {
+        points = placePoints(item, {
+          studyUid,
+          normal,
+          origin,
+          imageToWorld: (ij) => utilities.imageToWorldCoords(imageId, ij as Types.Point2) as ClipVec3,
+        })
+      } catch { continue }
+      const uid = utilities.uuidv4()
+      const handles = { ...item.handles, points, activeHandleIndex: null } as Record<string, unknown>
+      const tb = handles.textBox as Record<string, unknown> | undefined
+      if (tb) handles.textBox = { ...tb, hasMoved: false } // let the label find its own place
+      const ann = {
+        annotationUID: uid,
+        highlighted: false,
+        invalidated: true,
+        isLocked: false,
+        isVisible: true,
+        metadata: { ...item.metadata, toolName: item.toolName, referencedImageId: imageId, viewPlaneNormal: cam.viewPlaneNormal, viewUp: cam.viewUp },
+        data: { handles, label: item.label, cachedStats: {} },
+      }
+      try { annotation.state.addAnnotation(ann as never, el) } catch { continue }
+      annotation.selection.setAnnotationSelected(uid, true, true)
+      added.push(uid)
+    }
+    if (!added.length) return false
+    refreshAnnotations()
+    if (persistRef.current?.canEdit) for (const uid of added) scheduleSaveRef.current(uid)
+    return true
+  }, [getViewport, studyUid, refreshAnnotations])
+
   // ---------------------------------------------------------------- commands (keys + menus)
 
   const selectedDeletable = useCallback(() => {
@@ -1813,11 +1937,18 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       case 'measure.deleteVisible': visiblePanes('delete'); return true
       case 'measure.fontSmaller': changeMeasureFont(-1); return true
       case 'measure.fontLarger': changeMeasureFont(1); return true
-      // Copy / paste / duplicate: cards 1.2–1.4. Until then the keys keep their browser default
-      // (Ctrl+C still copies selected page text).
-      case 'measure.copySelected':
-      case 'measure.copyAll':
+      // Nothing selected: Ctrl+C keeps the browser's copy (RadiAnt copies the image; not built yet).
+      case 'measure.copySelected': return copySelected()
+      case 'measure.copyAll': {
+        // Every measurement on this image, other users' too (copying never changes them).
+        const all = toClipItems(uidsOnCurrentImage())
+        if (all.length) setClipboard(all)
+        return true // never let Ctrl+Shift+C open the DevTools inspector over the viewer
+      }
       case 'measure.paste':
+        if (!persistRef.current?.canEdit && persistRef.current) return false
+        return pasteMeasurements()
+      // Duplicate: cards 1.2–1.3.
       case 'measure.duplicatePanels':
       case 'measure.duplicateSeries':
         return false
@@ -1871,6 +2002,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         return false // page-level commands (worklist, export, full screen) are handled by the page
     }
   }, [deleteSelectedMeasurements, onCurrentImage, inThisSeries, bulkDelete, visiblePanes, stepFrame, hasMultiFrame,
+    copySelected, toClipItems, pasteMeasurements, uidsOnCurrentImage,
     resetView, zoomBy, fitToWindow, setMagnification, rotateBy, toggleFlip, clearTransformations])
   const presetsRef = useRef(presets)
   presetsRef.current = presets
@@ -1889,9 +2021,10 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     const state = (n: number, locked: number, none: string) =>
       n > 0 ? {} : { disabled: true, title: locked > 0 ? othersOnly : none }
     const enabled: Partial<Record<ShortcutId, { disabled?: boolean; title?: string }>> = {
-      'measure.copySelected': { disabled: true, title: NOT_YET },
-      'measure.copyAll': { disabled: true, title: NOT_YET },
-      'measure.paste': { disabled: true, title: NOT_YET },
+      'measure.copySelected': sel.unlocked.length + sel.locked > 0 ? {} : { disabled: true, title: 'No measurement selected' },
+      'measure.copyAll': uidsOnCurrentImage().length > 0 ? {} : { disabled: true, title: 'No measurements on this image' },
+      'measure.paste': getClipboard().length === 0 ? { disabled: true, title: 'Nothing copied yet' }
+        : persistRef.current && !persistRef.current.canEdit ? { disabled: true, title: 'Read-only: measurements cannot be added' } : {},
       'measure.duplicatePanels': { disabled: true, title: NOT_YET },
       'measure.duplicateSeries': { disabled: true, title: NOT_YET },
       'measure.deleteSelected': state(sel.unlocked.length, sel.locked, 'No measurement selected'),
@@ -1911,7 +2044,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           ...enabled[id],
           onSelect: () => { runCommandRef.current(id) },
         })
-  }, [selectedDeletable, onCurrentImage, inThisSeries, visiblePanes])
+  }, [selectedDeletable, onCurrentImage, inThisSeries, visiblePanes, uidsOnCurrentImage, clipCount])
 
   const commandItem = useCallback((id: ShortcutId, key: string, extra: Partial<MenuEntry & { kind: 'item' }> = {}): MenuEntry => ({
     kind: 'item',

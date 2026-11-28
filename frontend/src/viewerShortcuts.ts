@@ -119,9 +119,9 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
   { id: 'tool.cobb', label: 'Cobb angle', combos: [k('KeyC')], group: 'Tools' },
   { id: 'tool.probe', label: 'HU probe', combos: [k('KeyH')], group: 'Tools', telerad: true },
 
-  { id: 'measure.copySelected', label: 'Copy selected', combos: [k('KeyC', ctrl)], group: 'Edit measurements', pending: true },
-  { id: 'measure.copyAll', label: 'Copy all', combos: [k('KeyC', ctrlShift)], group: 'Edit measurements', pending: true },
-  { id: 'measure.paste', label: 'Paste', combos: [k('KeyV', ctrl)], group: 'Edit measurements', pending: true },
+  { id: 'measure.copySelected', label: 'Copy selected', combos: [k('KeyC', ctrl)], group: 'Edit measurements' },
+  { id: 'measure.copyAll', label: 'Copy all', combos: [k('KeyC', ctrlShift)], group: 'Edit measurements' },
+  { id: 'measure.paste', label: 'Paste', combos: [k('KeyV', ctrl)], group: 'Edit measurements' },
   { id: 'measure.duplicatePanels', label: 'Duplicate in other panels', combos: [k('KeyD', ctrlShift)], group: 'Edit measurements', pending: true },
   { id: 'measure.duplicateSeries', label: 'Duplicate in all images of the series', combos: [k('KeyD', { shift: true, alt: true })], group: 'Edit measurements', pending: true },
   { id: 'measure.deleteSelected', label: 'Delete selected', combos: [k('Delete'), k('Backspace')], group: 'Edit measurements' },

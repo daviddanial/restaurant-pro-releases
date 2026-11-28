@@ -154,3 +154,16 @@ right-click on the Pan icon moves "right" from Zoom to Pan with no browser menu,
 Fixed: on Linux Chrome fires contextmenu on right-button *press*, so a right-drag ended in the measurement menu — the
 menu now waits for the release and opens only without movement. Also fixed (from the toolbar change, dev-only under
 StrictMode): the Export menu opened by itself on page load and paused the viewer's keys.
+
+## Card 1.4 — Copy selected / Copy all / Paste (done, FR-VW-018)
+
+RadiAnt 2026.1, observed 2026-11-28 (P04): Copy all on image 51 (two ellipses) → Paste on image 56 puts both at the same
+place with their own values; **pasting twice makes two copies** (dragging one away leaves the other). Paste in another
+panel goes onto the slice that panel shows (Vein at image 1, no jump). Paste into the **sagittal reformat also works, by
+pixel position** (the spec's "skip shapes on non-parallel planes" is for Duplicate, not Paste).
+
+Telerad: same behaviour, tested in the browser (image 60 copies saved; Vein; sagittal by pixel position, area changes
+with pixel size as in RadiAnt). Ctrl+Shift+C is always taken by the viewer (blocks the DevTools inspector).
+
+**Gap for the user to decide (existing behaviour, not changed):** in Telerad Esc deletes the selected measurement(s), and
+selection spans all panes; in RadiAnt Esc only deselects.
