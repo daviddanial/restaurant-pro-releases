@@ -68,6 +68,11 @@ export type ShortcutId =
   | 'zoom.800'
   | 'zoom.in'
   | 'zoom.out'
+  // Adjust image window ▾
+  | 'wl.default'
+  | 'wl.full'
+  | 'wl.preset'
+  | 'wl.custom'
   // image, file, help
   | 'view.invert'
   | 'view.reset'
@@ -76,7 +81,7 @@ export type ShortcutId =
   | 'help.online'
   | 'help.shortcuts'
 
-export type ShortcutGroup = 'Tools' | 'Edit measurements' | 'Images and series' | 'Transformations' | 'Zoom' | 'Image' | 'Print and help'
+export type ShortcutGroup = 'Tools' | 'Edit measurements' | 'Images and series' | 'Transformations' | 'Zoom' | 'Image window' | 'Image' | 'Print and help'
 
 export type Shortcut = {
   id: ShortcutId
@@ -151,7 +156,7 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
   { id: 'transform.flipV', label: 'Flip vertical', combos: [k('BracketRight', ctrlShift)], group: 'Transformations' },
   { id: 'transform.clear', label: 'Clear transformations', combos: [k('Backslash', ctrlShift)], group: 'Transformations' },
 
-  { id: 'zoom.fill', label: 'Fill viewport', combos: [k('Digit0', ctrl), k('Numpad0', ctrl), k('Digit0'), k('Numpad0')], group: 'Zoom' },
+  { id: 'zoom.fill', label: 'Fill viewport', combos: [k('Digit0', ctrl), k('Numpad0', ctrl)], group: 'Zoom' },
   { id: 'zoom.100', label: '100%', combos: [k('Digit1', ctrl), k('Numpad1', ctrl)], group: 'Zoom' },
   { id: 'zoom.200', label: '200%', combos: [k('Digit2', ctrl), k('Numpad2', ctrl)], group: 'Zoom' },
   { id: 'zoom.400', label: '400%', combos: [k('Digit3', ctrl), k('Numpad3', ctrl)], group: 'Zoom' },
@@ -169,7 +174,17 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
     group: 'Zoom',
   },
 
-  { id: 'view.invert', label: 'Negative', combos: [k('KeyI')], group: 'Image' },
+  // RadiAnt Adjust image window ▾ (checked 2026-11-27): 0 Default window, 1 Full dynamic, 2–9 presets.
+  { id: 'wl.default', label: 'Default window', combos: [k('Digit0'), k('Numpad0')], group: 'Image window' },
+  { id: 'wl.full', label: 'Full dynamic', combos: [k('Digit1'), k('Numpad1')], group: 'Image window' },
+  {
+    id: 'wl.preset',
+    label: 'Window presets (CT Abdomen … CT Lungs, MR [20/40] …)',
+    combos: [2, 3, 4, 5, 6, 7, 8, 9].flatMap((n) => [k(`Digit${n}`), k(`Numpad${n}`)]),
+    group: 'Image window',
+  },
+  { id: 'view.invert', label: 'Negative', combos: [k('F11'), k('KeyI')], group: 'Image window' },
+  { id: 'wl.custom', label: 'Custom window', combos: [k('F11', ctrl)], group: 'Image window' },
   { id: 'view.reset', label: 'Reset view (window, zoom, rotation)', combos: [k('KeyR')], group: 'Image', telerad: true },
   { id: 'view.keyImage', label: 'Mark key image', combos: [k('KeyK')], group: 'Image', telerad: true },
 
@@ -184,6 +199,12 @@ export const TRANSFORMATIONS_MENU: readonly (ShortcutId | '-')[] = [
   'transform.flipH', 'transform.flipV', '-',
   'transform.clear',
 ]
+/** Number key of a wl.preset key event ('Digit7' / 'Numpad7' → 7). */
+export function presetKeyFromCode(code: string): number | null {
+  const m = /^(?:Digit|Numpad)([2-9])$/.exec(code)
+  return m ? Number(m[1]) : null
+}
+
 export const ZOOM_MENU: readonly (ShortcutId | '-')[] = [
   'zoom.fill', '-', 'zoom.100', 'zoom.200', 'zoom.400', 'zoom.800', '-', 'zoom.in', 'zoom.out',
 ]
@@ -193,9 +214,6 @@ export const ZOOM_MENU: readonly (ShortcutId | '-')[] = [
  * RadiAnt user sees the whole map; they do nothing yet.
  */
 export const PLANNED_SHORTCUTS: readonly { keys: string; label: string; card: string }[] = [
-  { keys: '1 – 7', label: 'Window presets (CT Abdomen … CT Lungs)', card: 'W/L presets' },
-  { keys: 'F11', label: 'Negative', card: 'W/L presets' },
-  { keys: 'Ctrl+F11', label: 'Custom window', card: 'W/L presets' },
   { keys: 'F12', label: 'Toggle annotations', card: 'Annotations' },
   { keys: 'Shift+F12', label: 'Hide patient data', card: 'Annotations' },
   { keys: 'Alt+F12', label: 'Hide measurements', card: 'Annotations' },

@@ -18,6 +18,7 @@ import {
   getRenderingEngine,
   getRenderingEngines,
   eventTarget,
+  cache,
 } from '@cornerstonejs/core'
 import {
   Enums as ToolsEnums,
@@ -50,7 +51,17 @@ import {
   saveMeasurement,
   serializeAnnotation,
 } from '../studyAnnotations'
-import { presetsForModality } from '../wlPresets'
+import {
+  fullDynamicWindow,
+  loadUserPresets,
+  presetForKey,
+  resolvePresets,
+  saveUserPresets,
+  windowHudText,
+  type UserPreset,
+  type WindowValues,
+} from '../wlPresets'
+import { CustomWindowDialog } from './CustomWindowDialog'
 import { getBearerToken } from '../authToken'
 import {
   buildStackPositions,
@@ -67,6 +78,7 @@ import {
   ZOOM_MENU,
   findShortcut,
   getShortcut,
+  presetKeyFromCode,
   shortcutText,
   shortcutTitle,
   type ShortcutId,
@@ -83,8 +95,9 @@ import {
 } from '../measurementStyle'
 import { registerDelete, commitPendingDeletes } from '../measurementUndo'
 
-type MenuSource = 'image' | 'measure' | 'transform' | 'zoom'
+type MenuSource = 'image' | 'measure' | 'transform' | 'zoom' | 'window'
 const MENU_LABELS: Record<MenuSource, string> = {
+  window: 'Adjust image window',
   image: 'Measurement',
   measure: 'Measurements and tools',
   transform: 'Transformations',
@@ -95,6 +108,19 @@ type CtxMenu = { clientX: number; clientY: number; annotationUID?: string; sourc
 /** Page-wide request to every mounted pane (Shift+Del "Delete in all visible panels"). */
 const VISIBLE_PANES_EVENT = 'telerad:visible-measurements'
 type VisiblePanesDetail = { action: 'count' | 'delete'; count: number }
+
+// ------------------------------------------------------------------ window presets (RadiAnt)
+
+/** User presets changed (any pane, or another tab): every pane reloads its menu. */
+const PRESETS_EVENT = 'telerad:wl-presets'
+function storeUserPresets(next: UserPreset[]) {
+  saveUserPresets(next)
+  window.dispatchEvent(new Event(PRESETS_EVENT))
+}
+const CHIPS_KEY = 'telerad.wlChips'
+function loadChipsOn(): boolean {
+  try { return window.localStorage.getItem(CHIPS_KEY) === '1' } catch { return false }
+}
 
 // ------------------------------------------------------------------ measurement look (RadiAnt)
 
@@ -479,6 +505,13 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   const [tool, setTool] = useState<Tool>('wwwc')
   const [invert, setInvert] = useState(false)
   const [wl, setWl] = useState<WlState>({ center: 0, width: 0 })
+  /** What set the window last ("D", "F", a preset name) — shown in the HUD while the window still matches. */
+  const [wlTag, setWlTag] = useState<(WindowValues & { label: string | null }) | null>(null)
+  /** The image's own DICOM window (key 0 "Default window"). */
+  const defaultWlRef = useRef<WindowValues | null>(null)
+  const [userPresets, setUserPresets] = useState<UserPreset[]>(loadUserPresets)
+  const [chipsOn, setChipsOn] = useState(loadChipsOn)
+  const [customDialog, setCustomDialog] = useState<{ presets: boolean } | null>(null)
   const wlRef = useRef(wl)
   wlRef.current = wl
   /** Last Negative state applied, so only a real change is reported to series sync. */
@@ -542,7 +575,14 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   positionsRef.current = stackPositions
 
   const hasMultiFrame = instances.some((i) => (i.numberOfFrames || 1) > 1)
-  const presets = presetsForModality(modality)
+  const presets = useMemo(() => resolvePresets(modality, userPresets), [modality, userPresets])
+  useEffect(() => {
+    const reload = () => setUserPresets(loadUserPresets())
+    const onStorage = (e: StorageEvent) => { if (e.key === 'telerad.wlPresets') reload() }
+    window.addEventListener(PRESETS_EVENT, reload)
+    window.addEventListener('storage', onStorage)
+    return () => { window.removeEventListener(PRESETS_EVENT, reload); window.removeEventListener('storage', onStorage) }
+  }, [])
   const current = stack[stackIndex]
   const counterLabel = current
     ? hasMultiFrame
@@ -841,6 +881,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
             props.voiRange.upper,
           )
           setWl({ center: windowCenter, width: windowWidth })
+          defaultWlRef.current = { center: windowCenter, width: windowWidth }
+          setWlTag({ label: 'D', center: windowCenter, width: windowWidth })
         }
         setLoading(false)
 
@@ -1218,6 +1260,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         props.voiRange.upper,
       )
       setWl({ center: windowCenter, width: windowWidth })
+      setWlTag({ label: 'D', center: windowCenter, width: windowWidth })
     }
   }, [getViewport, readMagnification])
 
@@ -1637,8 +1680,38 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   }, [])
 
   /** Run a viewer command. Returns false when it does not apply (the key keeps its browser default). */
-  const runCommand = useCallback((id: ShortcutId): boolean => {
+  const runCommand = useCallback((id: ShortcutId, presetKey?: number | null): boolean => {
     switch (id) {
+      case 'wl.default': {
+        const d = defaultWlRef.current
+        if (!d) return true
+        applyWindowRef.current(d, 'D')
+        return true
+      }
+      case 'wl.full': {
+        const viewport = getViewport()
+        const imageId = viewport?.getCurrentImageId()
+        const img = imageId ? cache.getImage(imageId) : undefined
+        if (!img) return true
+        let min = img.minPixelValue
+        let max = img.maxPixelValue
+        // Stored values → modality values (HU) unless the loader already scaled them.
+        const scaled = Boolean((img as { preScale?: { scaled?: boolean } }).preScale?.scaled)
+        if (!scaled) {
+          const slope = img.slope || 1
+          const intercept = img.intercept || 0
+          ;[min, max] = [min * slope + intercept, max * slope + intercept].sort((x, y) => x - y)
+        }
+        applyWindowRef.current(fullDynamicWindow(min, max), 'F')
+        return true
+      }
+      case 'wl.preset': {
+        const p = presetKey != null ? presetForKey(presetsRef.current, presetKey) : undefined
+        // RadiAnt: a key with no preset (8, 9 on CT) does nothing.
+        if (p) applyWindowRef.current({ center: p.center, width: p.width }, p.showLabel ? p.name : null)
+        return true
+      }
+      case 'wl.custom': setCustomDialog({ presets: false }); return true
       case 'tool.browse': setTool('browse'); return true
       case 'tool.wwwc': setTool('wwwc'); return true
       case 'tool.zoom': setTool('zoom'); return true
@@ -1711,6 +1784,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     }
   }, [deleteSelectedMeasurements, onCurrentImage, inThisSeries, bulkDelete, visiblePanes, stepFrame, hasMultiFrame,
     resetView, zoomBy, fitToWindow, setMagnification, rotateBy, toggleFlip, clearTransformations])
+  const presetsRef = useRef(presets)
+  presetsRef.current = presets
+  const applyWindowRef = useRef<(w: WindowValues, label: string | null) => void>(() => {})
   const runCommandRef = useRef(runCommand)
   runCommandRef.current = runCommand
 
@@ -1762,7 +1838,51 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   const tableItems = useCallback((table: readonly (ShortcutId | '-')[]): MenuEntry[] =>
     table.map((id, i): MenuEntry => (id === '-' ? { kind: 'separator' } : commandItem(id, `${id}-${i}`))), [commandItem])
 
+  /** RadiAnt "Adjust image window" ▾: Default, Full dynamic, ─, presets with keys, ─, Negative, ─, Custom window. */
+  const windowMenuItems = (): MenuEntry[] => {
+    const tagMatches = (label: string) => wlTag?.label === label
+      && Math.abs(wlTag.center - wl.center) < 0.01 && Math.abs(wlTag.width - wl.width) < 0.01
+    const presetItems: MenuEntry[] = presets.map((p) => ({
+      kind: 'item',
+      id: `wl-${p.id}`,
+      label: p.name,
+      shortcut: p.key != null ? String(p.key) : '',
+      checked: activePreset?.id === p.id,
+      onSelect: () => applyWindowPreset({ center: p.center, width: p.width }, p.showLabel ? p.name : null),
+    }))
+    return [
+      commandItem('wl.default', 'wl-default', { checked: tagMatches('D') }),
+      commandItem('wl.full', 'wl-full', { checked: tagMatches('F') }),
+      ...(presetItems.length ? [{ kind: 'separator' } as MenuEntry, ...presetItems] : []),
+      { kind: 'separator' },
+      { ...commandItem('view.invert', 'wl-negative', { checked: invert }), shortcut: 'F11' } as MenuEntry,
+      { kind: 'separator' },
+      commandItem('wl.custom', 'wl-custom'),
+      {
+        kind: 'item',
+        id: 'wl-save',
+        label: 'Save current window as preset…',
+        telerad: true,
+        disabled: !(wl.width > 0),
+        onSelect: () => setCustomDialog({ presets: true }),
+      },
+      {
+        kind: 'item',
+        id: 'wl-chips',
+        label: 'Show preset buttons',
+        telerad: true,
+        checked: chipsOn,
+        onSelect: () => {
+          const next = !chipsOn
+          setChipsOn(next)
+          try { window.localStorage.setItem(CHIPS_KEY, next ? '1' : '0') } catch { /* blocked */ }
+        },
+      },
+    ]
+  }
+
   const menuItems = useCallback((source: MenuSource): MenuEntry[] => {
+    if (source === 'window') return windowMenuItemsRef.current()
     if (source === 'transform') return tableItems(TRANSFORMATIONS_MENU)
     if (source === 'zoom') return tableItems(ZOOM_MENU)
     const edit: MenuEntry = { kind: 'submenu', id: 'edit-measurements', label: 'Edit measurements', items: buildEditMenu() }
@@ -1798,6 +1918,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     return [...tools, { kind: 'separator' }, edit]
   }, [buildEditMenu, selectedDeletable, tool, tableItems])
 
+  const windowMenuItemsRef = useRef(windowMenuItems)
+  windowMenuItemsRef.current = windowMenuItems
   const menuBtnRefs = useRef<Partial<Record<MenuSource, HTMLButtonElement | null>>>({})
   const openMenuFrom = (source: MenuSource) => (e: ReactMouseEvent<HTMLButtonElement>) => {
     if (ctxMenu?.source === source) { setCtxMenu(null); return }
@@ -1849,7 +1971,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       // longer selects the Cobb tool and Ctrl+Del is not plain Del.
       const shortcut = findShortcut(e)
       if (!shortcut) return
-      if (runCommandRef.current(shortcut.id)) {
+      if (runCommandRef.current(shortcut.id, presetKeyFromCode(e.code))) {
         e.preventDefault()
         e.stopPropagation()
       }
@@ -1866,19 +1988,23 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     tool,
   ])
 
-  function applyPreset(next: WlState) {
+  /** Apply a window from a preset / key / dialog; `label` is what the HUD shows ("D", "F", name, or none). */
+  function applyWindowPreset(next: WindowValues, label: string | null) {
     const viewport = getViewport()
-    if (!viewport) return
+    if (!viewport || !(next.width > 0)) return
+    setWlTag({ ...next, label })
     applyWl(viewport, next)
     setWl(next)
   }
+  applyWindowRef.current = applyWindowPreset
 
-  const activePreset = presets.find((p) => p.center === wl.center && p.width === wl.width)
+  const activePreset = presets.find((p) => Math.abs(p.center - wl.center) < 0.01 && Math.abs(p.width - wl.width) < 0.01)
 
   const tools = showToolbar ? (
     <div className="viewport-tools" role="toolbar" aria-label="Viewport tools">
       <button className={`btn secondary ${tool === 'browse' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('browse')} title={`${shortcutTitle('tool.browse')}: drag up/down`}>Browse</button>
       <button className={`btn secondary ${tool === 'wwwc' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('wwwc')} title={shortcutTitle('tool.wwwc')}>W/L</button>
+      {caret('window')}
       <button className={`btn secondary ${tool === 'zoom' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('zoom')} title={shortcutTitle('tool.zoom')}>Zoom</button>
       <button className={`btn secondary ${tool === 'pan' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('pan')} title={shortcutTitle('tool.pan')}>Pan</button>
       <div className="measure-group" role="group" aria-label="Measurements and tools">
@@ -1911,7 +2037,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           Delete
         </button>
       )}
-      <button className={`btn secondary ${invert ? 'active-tool' : ''}`} type="button" onClick={() => setInvert((v) => !v)}>Invert</button>
+      <button className={`btn secondary ${invert ? 'active-tool' : ''}`} type="button" onClick={() => setInvert((v) => !v)} title="Negative (F11, I)">Invert</button>
       <div className="tool-group" role="group" aria-label="Zoom">
         <button className="tool-btn" type="button" title={shortcutTitle('zoom.out')} aria-label="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>−</button>
         <button className="tool-btn" type="button" title={shortcutTitle('zoom.fill')} onClick={fitToWindow}>Fit</button>
@@ -1958,22 +2084,22 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         </>
       )}
       <button className="btn secondary" type="button" onClick={resetView}>Reset</button>
-      <div className="wl-presets" role="group" aria-label="Window/level presets">
+      {chipsOn && <div className="wl-presets" role="group" aria-label="Window/level presets">
         {presets.map((p) => {
-          const on = activePreset?.label === p.label
+          const on = activePreset?.id === p.id
           return (
             <button
-              key={p.label}
+              key={p.id}
               type="button"
               className={`wl-preset ${on ? 'on' : ''}`}
               aria-pressed={on}
-              onClick={() => applyPreset({ center: p.center, width: p.width })}
+              onClick={() => applyWindowPreset({ center: p.center, width: p.width }, p.showLabel ? p.name : null)}
             >
-              {p.label}
+              {p.name}
             </button>
           )
         })}
-      </div>
+      </div>}
       <span className="badge">{counterLabel}</span>
       <button className="btn secondary" type="button" title={shortcutTitle('help.shortcuts')} aria-label="Keyboard shortcuts" onClick={() => setHelpOpen(true)}>?</button>
     </div>
@@ -2007,7 +2133,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       )}
       {error && <div className="viewport-overlay error">{error}</div>}
       <div className="viewport-hud">
-        <div>{wl.width > 0 ? `W: ${Math.round(wl.width)}  L: ${Math.round(wl.center)}` : 'W/L: DICOM'}</div>
+        <div>{wl.width > 0 ? windowHudText(wl, wlTag, invert) : 'WL: DICOM'}</div>
         <div>
           Zoom {Math.round(zoomLevel * 100)}%
           {transformLabel(rotation, flipped, flippedV) ? ` · ${transformLabel(rotation, flipped, flippedV)}` : ''}
@@ -2029,6 +2155,17 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         />
       )}
       {helpOpen && <ShortcutSheet onClose={() => setHelpOpen(false)} />}
+      {customDialog && (
+        <CustomWindowDialog
+          initial={wl.width > 0 ? wl : (defaultWlRef.current ?? { center: 40, width: 400 })}
+          modality={modality}
+          userPresets={userPresets}
+          showPresets={customDialog.presets}
+          onApply={(w) => applyWindowPreset(w, null)}
+          onPresetsChange={(next) => { setUserPresets(next); storeUserPresets(next) }}
+          onClose={() => setCustomDialog(null)}
+        />
+      )}
       {tools && toolsSlot ? createPortal(tools, toolsSlot) : null}
     </div>
   )

@@ -90,3 +90,28 @@ switches to Manual after aligning the prior by relative position and restores th
 Real-key F5, Chrome 154 / Ubuntu: cycles Auto → Disabled → Manual → Auto and never reloads the page (with Compare
 open, Auto shows as [Disabled] because current and prior cannot be linked, as in RadiAnt). Not tested: 2×2 with mixed orientations on a
 throttled network ("Slow 4G").
+
+## Cards 5.1, 5.3, 5.4 — Window presets, W/L menu, Custom window (done, FR-VW-022). 5.5 skipped.
+
+RadiAnt 2026.1, observed 2026-11-27 (P04 CT, P13 MR):
+
+- *Adjust image window* ▾: **Default window 0** (capture said "Default"), Full dynamic 1, ─, CT Abdomen 2 … CT Lungs 7,
+  ─, Negative F11, ─, Custom window Ctrl+F11. MR: `[20/40] 2` … `[2560/5120] 9`.
+- HUD: `WL: 60 WW: 400 [CT Abdomen]`, `[D]`, `[F]`, ` N`; label gone after a W/L drag; MR presets show no name.
+  Keys 8/9 on CT: no change. Full dynamic on P04 image 72: `-3243 / 9899 [F]` (Telerad: same).
+- Custom window: Adjust WL/WW | Min/Max (40/80 ↔ **Minimum 0 / Maximum 80**, labels "Minimum value"/"Maximum value"),
+  6 decimals, SUVbw greyed on CT. Presets: **Name** = this modality's user presets only; **Shortcut** = 2–9; the
+  empty field next to **Add** takes the new name (the capture typed into Name, which is why its Add never worked).
+- User presets: per modality, kept after restart, shown in the menu after the built-ins. A user preset on a built-in's
+  key replaces it (Liver on 2 removed CT Abdomen); deleting it leaves the key **empty** in RadiAnt.
+
+Telerad decisions (2026-11-27): deleting such a preset brings the built-in back; preset chips hidden by default
+("Show preset buttons" in the menu); PET and other modalities: Default, Full dynamic and user presets only (no PET test
+data); user presets kept in the browser like RadiAnt keeps them per computer. **Card 5.5 (server-side and
+hospital-wide presets) skipped** — needs an architecture decision (radiologists have no hospital tenant).
+Telerad extra: "Save current window as preset…" in the menu opens Custom window with Presets shown.
+
+Seen while testing (existing behaviour, not changed): an expired login shows "Forbidden" on the study page instead
+of returning to the login page.
+Real keyboard, Chrome 154 / Ubuntu: F11 toggles Negative (no full screen), Ctrl+F11 opens Custom window, 0/1/2/5 apply
+Default / Full dynamic / CT Abdomen / CT Brain; every key's browser default is blocked.

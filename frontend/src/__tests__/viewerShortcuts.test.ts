@@ -103,7 +103,14 @@ describe('RadiAnt 2026.1 menus and keys (checked 2026-11-27)', () => {
     expect(id('Slash', { shiftKey: true })).toBe('help.shortcuts')
     expect(shortcutText('help.shortcuts', false)).toBe('?')
     expect(id('BracketLeft')).toBe('transform.rotateCcw') // plain [ kept for Telerad users
-    expect(id('Digit0')).toBe('zoom.fill')
+    expect(id('Digit0')).toBe('wl.default') // RadiAnt 0 = Default window; Fill viewport is Ctrl+0
+    expect(id('Digit0', { ctrlKey: true })).toBe('zoom.fill')
+    expect(id('Digit1')).toBe('wl.full')
+    expect(id('Digit7')).toBe('wl.preset')
+    expect(id('Numpad5')).toBe('wl.preset')
+    expect(id('F11')).toBe('view.invert')
+    expect(id('KeyI')).toBe('view.invert')
+    expect(id('F11', { ctrlKey: true })).toBe('wl.custom')
   })
 
   it('series steps stop at the ends like RadiAnt', () => {

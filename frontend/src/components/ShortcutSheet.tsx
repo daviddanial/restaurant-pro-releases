@@ -14,6 +14,7 @@ const GROUP_ORDER: ShortcutGroup[] = [
   'Images and series',
   'Zoom',
   'Transformations',
+  'Image window',
   'Image',
   'Edit measurements',
   'Print and help',
