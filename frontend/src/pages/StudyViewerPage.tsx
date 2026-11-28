@@ -18,6 +18,7 @@ import {
   type SyncOptions,
   type SyncPane,
 } from '../seriesSync'
+import { resetMouseButtons } from '../mouseBindings'
 import { SeriesSyncControl } from '../components/SeriesSyncControl'
 import { ToolButton, ToolbarSeparator, useToolbarLabels } from '../components/ToolButton'
 import { ShortcutSheet } from '../components/ShortcutSheet'
@@ -848,6 +849,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 { kind: 'item', id: 'help-keys', label: 'Keyboard shortcuts', shortcut: shortcutText('help.shortcuts'), telerad: true, onSelect: () => setHelpOpen(true) },
                 { kind: 'separator' },
                 { kind: 'item', id: 'help-labels', label: 'Show button labels', telerad: true, checked: showLabels, onSelect: () => setShowLabels(!showLabels) },
+                { kind: 'item', id: 'help-mouse', label: 'Reset mouse buttons', telerad: true, onSelect: resetMouseButtons },
               ]}
               menuLabel="Online help"
             />

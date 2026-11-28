@@ -2908,3 +2908,6 @@ a.btn-report:focus-visible {
 .viewer-toolbar .sync-control .btn.secondary.tool-caret { padding: 0 0.2rem; font-size: 0.6rem; color: #94a3b8; }
 .viewer-toolbar .sync-control .btn.secondary:hover:not(:disabled) { background: rgba(148, 163, 184, 0.16); color: #f1f5f9; }
 .viewer-toolbar .viewer-export { position: relative; }
+/* RadiAnt mouse glyph in the bottom-left corner of drag-tool icons */
+.tb-glyph { position: absolute; left: 1px; bottom: 1px; line-height: 0; pointer-events: none; }
+.tb-btn.with-label .tb-glyph { bottom: 0.9rem; }

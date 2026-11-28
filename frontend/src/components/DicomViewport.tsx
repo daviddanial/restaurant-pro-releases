@@ -62,6 +62,18 @@ import {
   type WindowValues,
 } from '../wlPresets'
 import { CustomWindowDialog } from './CustomWindowDialog'
+import {
+  assignTool,
+  browseImagesPerPixel,
+  getMouseState,
+  slotForPointer,
+  slotsOf,
+  slotsText,
+  subscribeMouseState,
+  type DragTool,
+  type MouseState,
+  type Slot,
+} from '../mouseBindings'
 import { getBearerToken } from '../authToken'
 import {
   buildStackPositions,
@@ -300,8 +312,6 @@ type MeasureTool = 'length' | 'angle' | 'cobb' | 'ellipse' | 'probe'
 /** 'browse' = RadiAnt "Browse series": left-drag up/down steps through the images. */
 type Tool = 'browse' | 'wwwc' | 'zoom' | 'pan' | MeasureTool
 
-/** Browse drag: one image per this many screen pixels (RadiAnt's slow-drag rate, no acceleration yet). */
-const BROWSE_PX_PER_IMAGE = 4
 
 /** RadiAnt-style transformation label: "R: 90° CW", "R: 180°", "R: 90° CCW", "F: H", "F: V". */
 export function transformLabel(rotation: number, flipH: boolean, flipV: boolean): string {
@@ -531,9 +541,20 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
-  const [tool, setTool] = useState<Tool>('wwwc')
-  const [lastMeasure, setLastMeasure] = useState<MeasureTool>('length')
-  useEffect(() => { if (isMeasureTool(tool)) setLastMeasure(tool) }, [tool])
+  // Mouse buttons per tool (RadiAnt), shared by every pane: `tool` is what the left button does.
+  const [mouse, setMouse] = useState<MouseState>(getMouseState)
+  useEffect(() => subscribeMouseState(setMouse), [])
+  const mouseRef = useRef(mouse)
+  mouseRef.current = mouse
+  const lastMeasure = mouse.measure as MeasureTool
+  const leftOwner = mouse.bindings.left
+  const tool: Tool = leftOwner === 'measure' ? lastMeasure : leftOwner === 'window' ? 'wwwc' : leftOwner
+  /** Left-click on a tool icon or its key: that tool gets the left button. */
+  const setTool = useCallback((t: Tool) => {
+    if (isMeasureTool(t)) assignTool('left', 'measure', t)
+    else assignTool('left', t === 'wwwc' ? 'window' : t)
+  }, [])
+  const zoomByRef = useRef<(factor: number) => void>(() => {})
   const [invert, setInvert] = useState(false)
   const [wl, setWl] = useState<WlState>({ center: 0, width: 0 })
   /** What set the window last ("D", "F", a preset name) — shown in the HUD while the window still matches. */
@@ -627,10 +648,12 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     return engine.getViewport(viewportId) as Types.IStackViewport
   }, [renderingEngineId, viewportId])
 
-  const setActiveTool = useCallback((next: Tool) => {
+  /** Apply the mouse bindings (RadiAnt slots) to this pane's Cornerstone tools. */
+  const applyBindings = useCallback((m: MouseState) => {
     const tg = ToolGroupManager.getToolGroup(toolGroupId)
     if (!tg) return
     const { Primary, Secondary, Auxiliary } = ToolsEnums.MouseBindings
+    const { Shift, Alt, Ctrl } = ToolsEnums.KeyboardBindings
 
     // Switching tools mid-draw (e.g. an angle still waiting for its 3rd point) must drop the
     // half-drawn measurement, or the next tool's clicks would keep extending it.
@@ -646,44 +669,41 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       try { cancelActiveManipulations(el) } catch { /* ignore */ }
       if (uid) annotation.state.removeAnnotation(uid)
     }
-    const activeName =
-      next === 'browse' ? null
-        : next === 'wwwc' ? WindowLevelTool.toolName
-          : next === 'zoom' ? ZoomTool.toolName
-            : next === 'pan' ? PanTool.toolName
-              : MEASURE_TOOL_NAMES[next]
 
-    // setToolPassive only drops the primary binding, so tools that also own a
-    // secondary/middle/wheel button stay half-active. Clear everything and
-    // rebuild the full scheme so the left button always follows the selection.
-    for (const name of [
-      WindowLevelTool.toolName,
-      ZoomTool.toolName,
-      PanTool.toolName,
-      ...Object.values(MEASURE_TOOL_NAMES),
-      StackScrollTool.toolName,
-    ]) {
-      try {
-        tg.setToolPassive(name, { removeAllBindings: true })
-      } catch {
-        /* tool may not be added yet */
-      }
+    const measureName = MEASURE_TOOL_NAMES[m.measure as MeasureTool]
+    const nameFor = (t: DragTool): string | null =>
+      t === 'browse' ? null // our own guarded drag handler
+        : t === 'window' ? WindowLevelTool.toolName
+          : t === 'pan' ? PanTool.toolName
+            : t === 'zoom' ? ZoomTool.toolName
+              : measureName
+    const gesture: Record<Slot, { mouseButton: number; modifierKey?: number }> = {
+      left: { mouseButton: Primary },
+      middle: { mouseButton: Auxiliary },
+      right: { mouseButton: Secondary },
+      band1: { mouseButton: Primary, modifierKey: Alt },
+      band2: { mouseButton: Primary, modifierKey: Shift },
     }
+    const perTool = new Map<string, { mouseButton: number; modifierKey?: number }[]>()
+    for (const slot of Object.keys(gesture) as Slot[]) {
+      const name = nameFor(m.bindings[slot])
+      if (!name) continue
+      perTool.set(name, [...(perTool.get(name) ?? []), gesture[slot]])
+    }
+    // RadiAnt: Ctrl+left-drag always adjusts the window.
+    perTool.set(WindowLevelTool.toolName, [...(perTool.get(WindowLevelTool.toolName) ?? []), { mouseButton: Primary, modifierKey: Ctrl }])
 
-    // Browse: the left button is handled by our own drag handler (guarded stepping).
-    if (activeName) tg.setToolActive(activeName, { bindings: [{ mouseButton: Primary }] })
-    tg.setToolActive(ZoomTool.toolName, { bindings: [{ mouseButton: Secondary }] })
-    tg.setToolActive(PanTool.toolName, { bindings: [{ mouseButton: Auxiliary }] })
-
+    for (const name of [WindowLevelTool.toolName, ZoomTool.toolName, PanTool.toolName, ...Object.values(MEASURE_TOOL_NAMES), StackScrollTool.toolName]) {
+      try { tg.setToolPassive(name, { removeAllBindings: true }) } catch { /* not added yet */ }
+    }
+    for (const [name, bindings] of perTool) {
+      tg.setToolActive(name, { bindings: bindings as never })
+    }
     // Passive (not Enabled) so finished measurements stay clickable for selection/delete
-    // while another tool owns the primary button.
+    // while another tool owns the buttons.
     for (const name of Object.values(MEASURE_TOOL_NAMES)) {
-      if (name === activeName) continue
-      try {
-        tg.setToolPassive(name)
-      } catch {
-        /* ignore */
-      }
+      if (perTool.has(name)) continue
+      try { tg.setToolPassive(name) } catch { /* ignore */ }
     }
   }, [toolGroupId])
 
@@ -968,8 +988,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
 
   useEffect(() => {
     if (!ready) return
-    setActiveTool(tool)
-  }, [tool, ready, setActiveTool])
+    applyBindings(mouse)
+  }, [mouse, ready, applyBindings])
 
   useEffect(() => {
     invertRef.current = invert
@@ -1029,7 +1049,12 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     if (!el || !ready) return
     let acc = 0
     const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey) return // pinch-zoom gesture
+      if (e.ctrlKey || e.metaKey) {
+        // RadiAnt: Ctrl+wheel zooms (also a trackpad pinch).
+        e.preventDefault()
+        zoomByRef.current(e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP)
+        return
+      }
       e.preventDefault()
       acc += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY // Firefox reports lines
       if (Math.abs(acc) < 40) return // trackpads send many tiny deltas
@@ -1044,12 +1069,10 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   // Browse series (B): left-drag up/down steps through the images. Uses the same guarded step as the
   // wheel (one image request at a time, so slow links do not queue hundreds of downloads); the
   // latest target wins once the pending image arrives.
-  const toolRef = useRef(tool)
-  toolRef.current = tool
   useEffect(() => {
     const el = elementRef.current
     if (!el || !ready) return
-    let drag: { startY: number; startIndex: number; pointerId: number } | null = null
+    let drag: { lastY: number; lastT: number; images: number; startIndex: number; pointerId: number } | null = null
     let target = -1
     let busy = false
     const go = () => {
@@ -1063,22 +1086,37 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         .finally(() => { busy = false; if (target !== want) go() })
     }
     const onDown = (e: PointerEvent) => {
-      if (toolRef.current !== 'browse' || e.button !== 0 || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return
+      if (e.button === 2) { rightPressRef.current = { x: e.clientX, y: e.clientY }; rightDraggedRef.current = false }
+      const slot = slotForPointer(e)
+      if (!slot || slot === 'ctrlWindow' || mouseRef.current.bindings[slot] !== 'browse') return
       const viewport = getViewport()
       if (!viewport) return
-      drag = { startY: e.clientY, startIndex: viewport.getCurrentImageIdIndex(), pointerId: e.pointerId }
+      drag = { lastY: e.clientY, lastT: e.timeStamp, images: 0, startIndex: viewport.getCurrentImageIdIndex(), pointerId: e.pointerId }
       try { el.setPointerCapture(e.pointerId) } catch { /* ignore */ }
     }
     const onMove = (e: PointerEvent) => {
+      const rp = rightPressRef.current
+      if (rp && Math.hypot(e.clientX - rp.x, e.clientY - rp.y) > 4) rightDraggedRef.current = true
       if (!drag || e.pointerId !== drag.pointerId) return
       const n = stackRef.current.length
       if (n === 0) return
-      // RadiAnt: dragging down goes forward through the series; sideways does nothing.
-      const delta = Math.trunc((e.clientY - drag.startY) / BROWSE_PX_PER_IMAGE)
-      target = Math.min(n - 1, Math.max(0, drag.startIndex + delta))
+      // RadiAnt: dragging down goes forward; sideways does nothing; faster drags cover more images.
+      const dy = e.clientY - drag.lastY
+      const dt = Math.max(1, e.timeStamp - drag.lastT)
+      drag.images += dy * browseImagesPerPixel((Math.abs(dy) / dt) * 1000)
+      drag.lastY = e.clientY
+      drag.lastT = e.timeStamp
+      target = Math.min(n - 1, Math.max(0, drag.startIndex + Math.round(drag.images)))
       go()
     }
     const onUp = (e: PointerEvent) => {
+      if (e.button === 2) {
+        rightPressRef.current = null
+        const pending = pendingMenuRef.current
+        pendingMenuRef.current = null
+        if (pending && !rightDraggedRef.current) openMeasurementMenuRef.current(pending.x, pending.y)
+        if (pending) rightDraggedRef.current = false
+      }
       if (!drag || e.pointerId !== drag.pointerId) return
       drag = null
       try { el.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
@@ -1104,6 +1142,12 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     const id = window.setInterval(() => { if (tick()) window.clearInterval(id) }, 500)
     return () => window.clearInterval(id)
   }, [ready, stack])
+
+  const rightPressRef = useRef<{ x: number; y: number } | null>(null)
+  const pendingMenuRef = useRef<{ x: number; y: number } | null>(null)
+  const openMeasurementMenuRef = useRef<(x: number, y: number) => void>(() => {})
+  /** A right-drag (zoom, pan, drawing…) must not end in the right-click menu. */
+  const rightDraggedRef = useRef(false)
 
   // ---------------------------------------------------------------- series sync handle
 
@@ -1208,6 +1252,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     viewport.render()
     setZoomLevel(readMagnification(viewport))
   }, [getViewport, readMagnification])
+
+  zoomByRef.current = zoomBy
 
   /** Zoom ▾ 100% / 200% / 400% / 800% (Ctrl+1–4): image pixels to screen pixels, centre kept. */
   const setMagnification = useCallback((factor: number) => {
@@ -1664,13 +1710,12 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     }
   }, [])
 
-  const onAnnotationContextMenu = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    e.stopPropagation()
+  /** Right-click on a measurement: select it and show its menu (Telerad). */
+  const openMeasurementMenu = useCallback((clientX: number, clientY: number) => {
     const el = elementRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
-    const canvasPoint: [number, number] = [e.clientX - rect.left, e.clientY - rect.top]
+    const canvasPoint: [number, number] = [clientX - rect.left, clientY - rect.top]
     try {
       // RadiAnt: right-click on a measurement selects it. No menu on empty image (RadiAnt shows a
       // series picker there; separate card).
@@ -1681,12 +1726,22 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       }
       annotation.selection.setAnnotationSelected(near.annotationUID, true)
       setSelectedCount(1)
-      setCtxMenu({ clientX: e.clientX, clientY: e.clientY, annotationUID: near.annotationUID, source: 'image' })
+      setCtxMenu({ clientX, clientY, annotationUID: near.annotationUID, source: 'image' })
       getViewport()?.render()
     } catch {
       setCtxMenu(null)
     }
   }, [getViewport])
+  openMeasurementMenuRef.current = openMeasurementMenu
+
+  const onAnnotationContextMenu = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    e.stopPropagation()
+    // Linux sends contextmenu when the right button goes down: decide on release (a drag gets no menu).
+    if (rightPressRef.current) { pendingMenuRef.current = { x: e.clientX, y: e.clientY }; return }
+    if (rightDraggedRef.current) { rightDraggedRef.current = false; return }
+    openMeasurementMenu(e.clientX, e.clientY)
+  }, [openMeasurementMenu])
 
   // ---------------------------------------------------------------- commands (keys + menus)
 
@@ -1992,10 +2047,13 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         e.stopPropagation()
       }
     }
+    // Alt+left-drag draws the measurement (RadiAnt purple); a lone Alt must not open the browser menu bar.
+    const onKeyUp = (e: KeyboardEvent) => { if (e.key === 'Alt') e.preventDefault() }
     // Capture so Esc still reaches us while Cornerstone is mid-draw, and so Ctrl+Shift+- / + are
     // taken before the browser zooms the page.
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    return () => { window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onKeyUp, true) }
   }, [
     active,
     deleteSelectedMeasurements,
@@ -2030,6 +2088,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         shortLabel="Browse"
         pressed={tool === 'browse'}
         onClick={() => setTool('browse')}
+        glyphSlots={slotsOf(mouse.bindings, 'browse')}
+        srExtra={slotsText(mouse.bindings, 'browse')}
+        onAssign={(slot) => assignTool(slot, 'browse')}
         menu={() => menuItems('browse')}
         menuLabel="Browse series menu"
       />
@@ -2040,6 +2101,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         shortLabel="Window"
         pressed={tool === 'wwwc'}
         onClick={() => setTool('wwwc')}
+        glyphSlots={slotsOf(mouse.bindings, 'window')}
+        srExtra={slotsText(mouse.bindings, 'window')}
+        onAssign={(slot) => assignTool(slot, 'window')}
         menu={() => menuItems('window')}
         menuLabel="Adjust image window"
       />
@@ -2050,6 +2114,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         shortLabel="Pan"
         pressed={tool === 'pan'}
         onClick={() => setTool('pan')}
+        glyphSlots={slotsOf(mouse.bindings, 'pan')}
+        srExtra={slotsText(mouse.bindings, 'pan')}
+        onAssign={(slot) => assignTool(slot, 'pan')}
       />
       <ToolButton
         icon={IconZoom}
@@ -2058,6 +2125,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         shortLabel="Zoom"
         pressed={tool === 'zoom'}
         onClick={() => setTool('zoom')}
+        glyphSlots={slotsOf(mouse.bindings, 'zoom')}
+        srExtra={slotsText(mouse.bindings, 'zoom')}
+        onAssign={(slot) => assignTool(slot, 'zoom')}
         menu={() => menuItems('zoom')}
         menuLabel="Zoom"
       />
@@ -2068,6 +2138,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         shortLabel={getShortcut(measureId).label}
         pressed={isMeasureTool(tool)}
         onClick={() => setTool(lastMeasure)}
+        glyphSlots={slotsOf(mouse.bindings, 'measure')}
+        srExtra={slotsText(mouse.bindings, 'measure')}
+        onAssign={(slot) => assignTool(slot, 'measure')}
         menu={() => menuItems('measure')}
         menuLabel="Measurements and tools"
       />

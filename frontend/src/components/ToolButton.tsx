@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { PopupMenu, type MenuEntry } from './PopupMenu'
+import { MouseGlyph } from '../icons/MouseGlyph'
+import type { Slot } from '../mouseBindings'
 
 type IconComponent = ComponentType<{ size?: number }>
 
@@ -49,12 +51,18 @@ type Props = {
   className?: string
   /** Changes to this value open the menu (keyboard shortcut for a menu button). */
   openSignal?: number
+  /** Drag tools (RadiAnt): mouse buttons this tool owns, shown as the glyph. */
+  glyphSlots?: Slot[]
+  /** Drag tools: middle-click / right-click on the icon gives that mouse button to the tool. */
+  onAssign?: (slot: 'middle' | 'right') => void
+  /** Extra screen-reader text, e.g. "Mouse: left, right". */
+  srExtra?: string
 }
 
 /** One RadiAnt-style toolbar button: icon, tooltip "Name (key)", pressed frame, optional ▾ menu. */
 export function ToolButton({
   icon: Icon, label, shortcut, shortLabel, pressed, disabled, title, onClick, menu, menuLabel,
-  iconOpensMenu = false, badge, className = '', openSignal,
+  iconOpensMenu = false, badge, className = '', openSignal, glyphSlots, onAssign, srExtra,
 }: Props) {
   const [labels] = useToolbarLabels()
   const [open, setOpen] = useState<{ x: number; y: number; keyboard: boolean } | null>(null)
@@ -67,10 +75,11 @@ export function ToolButton({
     if (r) setOpen({ x: r.left, y: r.bottom + 2, keyboard })
   }
 
-  const first = useRef(true)
+  const lastSignal = useRef(openSignal)
   useEffect(() => {
-    if (first.current) { first.current = false; return }
-    if (openSignal != null && menu) openAt(caretRef.current, true)
+    if (openSignal === lastSignal.current) return
+    lastSignal.current = openSignal
+    if (menu) openAt(caretRef.current, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- react to the signal only
   }, [openSignal])
 
@@ -80,9 +89,18 @@ export function ToolButton({
         type="button"
         className={`tb-btn ${labels ? 'with-label' : ''}`}
         title={tip}
-        aria-label={tip}
+        aria-label={srExtra ? `${tip}. ${srExtra}` : tip}
         aria-pressed={pressed}
         disabled={disabled}
+        onMouseDown={onAssign ? (e) => {
+          // RadiAnt: right-click → right button, middle-click → middle button (no browser menu / autoscroll).
+          if (e.button === 1 || e.button === 2) {
+            e.preventDefault()
+            onAssign(e.button === 1 ? 'middle' : 'right')
+          }
+        } : undefined}
+        onContextMenu={onAssign ? (e) => e.preventDefault() : undefined}
+        onAuxClick={onAssign ? (e) => e.preventDefault() : undefined}
         onClick={(e) => {
           if (iconOpensMenu && menu) {
             if (open) setOpen(null)
@@ -93,6 +111,7 @@ export function ToolButton({
         }}
       >
         <Icon size={20} />
+        {glyphSlots && glyphSlots.length > 0 && <span className="tb-glyph"><MouseGlyph slots={glyphSlots} /></span>}
         {badge}
         {labels && <span className="tb-label">{shortLabel ?? label}</span>}
       </button>

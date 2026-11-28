@@ -33,10 +33,12 @@ export function ViewerExportMenu({
 }: Props) {
   const [open, setOpen] = useState(false)
   const [labels] = useToolbarLabels()
-  const firstSignal = useRef(true)
+  // Open only when the signal really changes (a "skip first run" guard misfires under StrictMode).
+  const lastSignal = useRef(openSignal)
   useEffect(() => {
-    if (firstSignal.current) { firstSignal.current = false; return }
-    if (openSignal != null) setOpen(true)
+    if (openSignal === lastSignal.current) return
+    lastSignal.current = openSignal
+    setOpen(true)
   }, [openSignal])
   const [localError, setLocalError] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
