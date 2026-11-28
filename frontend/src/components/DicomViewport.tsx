@@ -157,6 +157,9 @@ type CtxMenu = { clientX: number; clientY: number; annotationUID?: string; sourc
 
 /** Page-wide request to every mounted pane (Shift+Del "Delete in all visible panels"). */
 const VISIBLE_PANES_EVENT = 'telerad:visible-measurements'
+/** Ctrl+Shift+D: the source pane sends its selected measurements; every other pane pastes them. */
+const DUPLICATE_EVENT = 'telerad:duplicate-panels'
+type DuplicateDetail = { source: string; items: ClipItem[] | null; count: number }
 type VisiblePanesDetail = { action: 'count' | 'delete'; count: number }
 
 // ------------------------------------------------------------------ window presets (RadiAnt)
@@ -1813,6 +1816,24 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     return true
   }, [toClipItems])
 
+  /** Selected measurements of this pane as clipboard items (for Duplicate in other panels). */
+  const selectedItems = useCallback((): ClipItem[] => {
+    const names = new Set(Object.values(MEASURE_TOOL_NAMES))
+    const lookup = stackLookupRef.current.byImageId
+    const uids = annotation.selection.getAnnotationsSelected().filter((uid) => {
+      const m = (annotation.state.getAnnotation(uid)?.metadata ?? {}) as { toolName?: string; referencedImageId?: string }
+      return names.has(m.toolName ?? '') && Boolean(m.referencedImageId && lookup.has(m.referencedImageId))
+    })
+    return toClipItems(uids)
+  }, [toClipItems])
+
+  /** Other panes (count = how many would receive a duplicate). */
+  const otherPanes = useCallback((items: ClipItem[] | null): number => {
+    const detail: DuplicateDetail = { source: viewportId, items, count: 0 }
+    window.dispatchEvent(new CustomEvent(DUPLICATE_EVENT, { detail }))
+    return detail.count
+  }, [viewportId])
+
   const uidsOnCurrentImage = useCallback((): string[] => {
     const id = getViewport()?.getCurrentImageId()
     const names = new Set(Object.values(MEASURE_TOOL_NAMES))
@@ -1824,8 +1845,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   }, [getViewport])
 
   /** Paste onto the image this pane shows; the copies are selected and saved like new drawings. */
-  const pasteMeasurements = useCallback((): boolean => {
-    const clip = getClipboard()
+  const pasteMeasurements = useCallback((fromItems?: ClipItem[]): boolean => {
+    const clip = fromItems ?? getClipboard()
     const el = elementRef.current
     const viewport = getViewport()
     const imageId = viewport?.getCurrentImageId()
@@ -1866,6 +1887,21 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     if (persistRef.current?.canEdit) for (const uid of added) scheduleSaveRef.current(uid)
     return true
   }, [getViewport, studyUid, refreshAnnotations])
+
+  // RadiAnt Duplicate in other panels: paste onto the image each other pane shows (same rules as Paste:
+  // same patient position for parallel planes of the same study, otherwise same pixel position).
+  useEffect(() => {
+    const onDup = (evt: Event) => {
+      const d = (evt as CustomEvent<DuplicateDetail>).detail
+      if (!d || d.source === viewportId) return
+      d.count++
+      if (d.items?.length) pasteMeasurementsRef.current(d.items)
+    }
+    window.addEventListener(DUPLICATE_EVENT, onDup)
+    return () => window.removeEventListener(DUPLICATE_EVENT, onDup)
+  }, [viewportId])
+  const pasteMeasurementsRef = useRef(pasteMeasurements)
+  pasteMeasurementsRef.current = pasteMeasurements
 
   // ---------------------------------------------------------------- commands (keys + menus)
 
@@ -1948,8 +1984,12 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       case 'measure.paste':
         if (!persistRef.current?.canEdit && persistRef.current) return false
         return pasteMeasurements()
-      // Duplicate: cards 1.2–1.3.
-      case 'measure.duplicatePanels':
+      case 'measure.duplicatePanels': {
+        const items = selectedItems()
+        if (items.length) otherPanes(items)
+        return true // Chrome's Ctrl+Shift+D (bookmark all tabs) must not open over the viewer
+      }
+      // Duplicate in all images of the series: card 1.2.
       case 'measure.duplicateSeries':
         return false
       case 'nav.nextImage': stepFrame(1); return true
@@ -2002,7 +2042,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         return false // page-level commands (worklist, export, full screen) are handled by the page
     }
   }, [deleteSelectedMeasurements, onCurrentImage, inThisSeries, bulkDelete, visiblePanes, stepFrame, hasMultiFrame,
-    copySelected, toClipItems, pasteMeasurements, uidsOnCurrentImage,
+    copySelected, toClipItems, pasteMeasurements, uidsOnCurrentImage, selectedItems, otherPanes,
     resetView, zoomBy, fitToWindow, setMagnification, rotateBy, toggleFlip, clearTransformations])
   const presetsRef = useRef(presets)
   presetsRef.current = presets
@@ -2025,7 +2065,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       'measure.copyAll': uidsOnCurrentImage().length > 0 ? {} : { disabled: true, title: 'No measurements on this image' },
       'measure.paste': getClipboard().length === 0 ? { disabled: true, title: 'Nothing copied yet' }
         : persistRef.current && !persistRef.current.canEdit ? { disabled: true, title: 'Read-only: measurements cannot be added' } : {},
-      'measure.duplicatePanels': { disabled: true, title: NOT_YET },
+      'measure.duplicatePanels': otherPanes(null) === 0 ? { disabled: true, title: 'Needs two or more panels' }
+        : selectedItems().length === 0 ? { disabled: true, title: 'No measurement selected' } : {},
       'measure.duplicateSeries': { disabled: true, title: NOT_YET },
       'measure.deleteSelected': state(sel.unlocked.length, sel.locked, 'No measurement selected'),
       'measure.deleteImage': state(img.unlocked.length, img.locked, 'No measurements on this image'),
@@ -2044,7 +2085,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           ...enabled[id],
           onSelect: () => { runCommandRef.current(id) },
         })
-  }, [selectedDeletable, onCurrentImage, inThisSeries, visiblePanes, uidsOnCurrentImage, clipCount])
+  }, [selectedDeletable, onCurrentImage, inThisSeries, visiblePanes, uidsOnCurrentImage, clipCount, otherPanes, selectedItems])
 
   const commandItem = useCallback((id: ShortcutId, key: string, extra: Partial<MenuEntry & { kind: 'item' }> = {}): MenuEntry => ({
     kind: 'item',

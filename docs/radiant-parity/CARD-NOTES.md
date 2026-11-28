@@ -167,3 +167,14 @@ with pixel size as in RadiAnt). Ctrl+Shift+C is always taken by the viewer (bloc
 
 **Gap for the user to decide (existing behaviour, not changed):** in Telerad Esc deletes the selected measurement(s), and
 selection spans all panes; in RadiAnt Esc only deselects.
+
+## Card 1.3 — Duplicate in other panels (done, FR-VW-017)
+
+RadiAnt 2026.1, observed 2026-11-28 (P04, 1×2): Ctrl+Shift+D copies the selected ellipse onto the slice the other panel
+shows (Vein at image 1), same in-plane position, own values, no message. **Into a non-parallel reformat (sag Radial) it
+also copies, by pixel position** (area 5.6 → 18.4 cm² because the pixels are larger) — this was "not confirmed" in the
+spec, whose placeholder rule (skip shapes) is therefore not used. Duplicate = Paste of the selection into every other pane.
+
+Telerad: same, tested in the browser (Vein copy 35.42 cm² like the source; sagittal by pixel position 45.25 cm²; both
+saved); greyed in 1×1 ("Needs two or more panels"). Spec extras not built (not RadiAnt): level-difference toast,
+FoR warning outline, groupId/batch save (card 1.6).
