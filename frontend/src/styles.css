@@ -2981,3 +2981,41 @@ a.btn-report:focus-visible {
 @media (max-width: 640px) {
   .dicom-tags-window { left: 0 !important; top: 0 !important; width: 100vw !important; height: 100vh !important; border-radius: 0; }
 }
+
+/* ---------------------------------------------------------------- Time-intensity curve (RadiAnt Ctrl+Shift+E) */
+.tic-backdrop { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; background: rgba(2, 6, 23, 0.45); padding: 16px; }
+.tic-dialog {
+  max-width: 100%;
+  background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55); font-size: 13px; overflow: hidden;
+}
+.tic-dialog-title { padding: 6px 12px; background: #1e293b; font-weight: 600; text-align: center; }
+.tic-dialog-body { padding: 12px 16px; }
+.tic-dialog-body p { margin: 6px 0 0; }
+.tic-dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid #334155; }
+.tic-error { width: 380px; }
+.tic-picker { width: 680px; }
+.tic-picker-list { margin-top: 10px; height: 200px; overflow: auto; border: 1px solid #334155; background: #020617; }
+.tic-picker-list table { width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+.tic-picker-list th { position: sticky; top: 0; background: #1e293b; color: #94a3b8; text-align: left; font-weight: 500; padding: 3px 6px; }
+.tic-picker-list td { padding: 2px 6px; cursor: default; user-select: none; }
+.tic-picker-list tr.selected td { background: #1d4ed8; color: #fff; }
+.tic-window {
+  position: fixed; z-index: 55; display: flex; flex-direction: column; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+  background: #000; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  overflow: hidden; outline: none;
+}
+.tic-window .dicom-tags-winbtn:disabled { opacity: 0.35; cursor: default; }
+.tic-page { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; }
+.tic-hud { position: absolute; top: 8px; font-size: 13px; color: #fca5a5; font-family: ui-monospace, monospace; }
+.tic-hud-left { left: 10px; }
+.tic-hud-right { right: 10px; color: #fde047; }
+.tic-missing { position: static; color: #94a3b8; }
+.tic-curve { width: 100%; height: 100%; }
+.tic-axis { stroke: #d4d400; stroke-width: 1.2; }
+.tic-line { fill: none; stroke: #16a34a; stroke-width: 1.6; }
+.tic-label { fill: #d4d400; font-size: 12px; font-family: ui-monospace, monospace; }
+.tic-snapshot { max-width: 100%; max-height: 100%; object-fit: contain; }
+@media (max-width: 640px) {
+  .tic-window { left: 0 !important; top: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none; max-height: none; border-radius: 0; }
+}

@@ -100,7 +100,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
               </table>
             </section>
           ))}
-          <section>
+          {PLANNED_SHORTCUTS.length > 0 && <section>
             <h3>Coming (RadiAnt keys, not active yet)</h3>
             <table>
               <tbody>
@@ -112,7 +112,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
                 ))}
               </tbody>
             </table>
-          </section>
+          </section>}
         </div>
       </div>
     </div>,
