@@ -185,13 +185,43 @@ export function locationLabel(seriesDescription: string | null | undefined, imag
   return `${series}, image ${imageNumber}${multiFrame ? `, frame ${frame}` : ''}`
 }
 
-/** Text block for the report's findings: one line per measurement, in drawing order. */
+/** Group id stored in the measurement's own JSON (Duplicate in all images), or null. */
+export function measurementGroupId(m: Pick<SavedMeasurement, 'data'>): string | null {
+  try {
+    const g = (JSON.parse(m.data) as { metadata?: { groupId?: unknown } }).metadata?.groupId
+    return typeof g === 'string' ? g : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Text block for the report's findings: one line per measurement, in drawing order. Copies made by
+ * Duplicate in all images of the series are one line: the first copy with a value, plus how many.
+ */
 export function measurementsReportText(rows: SavedMeasurement[]): string {
-  const lines = rows
-    .filter((m) => m.summary)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .map((m) => `- ${m.summary}${m.location ? ` (${m.location})` : ''}`)
-  return lines.length ? `MEASUREMENTS:\n${lines.join('\n')}` : ''
+  const sorted = [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  const lines: string[] = []
+  const groups = new Map<string, SavedMeasurement[]>()
+  for (const m of sorted) {
+    const g = measurementGroupId(m)
+    if (g) {
+      const list = groups.get(g)
+      if (list) { list.push(m); continue }
+      groups.set(g, [m])
+      lines.push(`group:${g}`)
+    } else if (m.summary) {
+      lines.push(`- ${m.summary}${m.location ? ` (${m.location})` : ''}`)
+    }
+  }
+  const out = lines.map((line) => {
+    if (!line.startsWith('group:')) return line
+    const list = groups.get(line.slice(6))!
+    const first = list.find((m) => m.summary)
+    if (!first) return ''
+    return `- ${first.summary}${first.location ? ` (${first.location})` : ''}; copied to ${list.length - 1} other images of the series`
+  }).filter(Boolean)
+  return out.length ? `MEASUREMENTS:\n${out.join('\n')}` : ''
 }
 
 /** What the server stores for a measurement: everything needed to redraw it, minus the image URL. */

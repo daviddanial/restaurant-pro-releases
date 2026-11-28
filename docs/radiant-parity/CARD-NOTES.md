@@ -30,7 +30,7 @@ Edge and Firefox: not tested yet.
 
 ## Card 1.2 — Duplicate in all images of the series (Shift+Alt+D)
 
-**Gap to fix in this card: ellipse partly outside the image shows no values in Telerad.**
+**Gap to fix in this card: ellipse partly outside the image shows no values in Telerad.** — **FIXED 2026-11-28** (see below).
 
 - RadiAnt (delayed phase, ellipse past the left image edge): label
   `Mean=-635.02 SD=511.02 / Max=937 Min=-1042 / Area=20.93 cm² (8025 px)` — statistics over the part
@@ -178,3 +178,13 @@ spec, whose placeholder rule (skip shapes) is therefore not used. Duplicate = Pa
 Telerad: same, tested in the browser (Vein copy 35.42 cm² like the source; sagittal by pixel position 45.25 cm²; both
 saved); greyed in 1×1 ("Needs two or more panels"). Spec extras not built (not RadiAnt): level-difference toast,
 FoR warning outline, groupId/batch save (card 1.6).
+
+### Card 1.2 — done (FR-VW-016), 2026-11-28
+
+- Partial ellipse fixed: `cornerstone/partialEllipseTool.ts` clamps the stats box to the image and reports the inside
+  area (inside pixels × pixel size), like RadiAnt (P04 image 56: `Area=71.08 cm² (25223 px)` where nothing showed before).
+- Shift+Alt+D on P04 image 101: 238 copies placed in 14 ms, no message (RadiAnt); copies on 102 / 142 show their own
+  values (63.19 / 19.81 HU). All 239 saved (one request each — card 1.6's batch endpoint was skipped); values are stored
+  when a copy's slice is first shown; the report shows one line "…(image 101); copied to 238 other images of the series".
+- Ctrl+Shift+Del on the series removed 244 measurements in one action and the server rows after the Undo window.
+- Spec extras not built: ">1000 images asks first", "re-duplicate replaces the group", retry toast (not RadiAnt).

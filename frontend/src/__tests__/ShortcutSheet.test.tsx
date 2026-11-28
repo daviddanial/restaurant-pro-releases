@@ -16,9 +16,8 @@ describe('ShortcutSheet', () => {
     expect(shortcutKeys(getShortcut('transform.rotate180'))).toEqual([])
   })
 
-  it('greys RadiAnt commands that are not built yet', () => {
+  it('no Edit measurements command is greyed any more', () => {
     render(<ShortcutSheet onClose={vi.fn()} />)
-    expect(screen.getByText('Duplicate in all images of the series').closest('tr')).toHaveClass('planned')
     expect(screen.getByText('Paste').closest('tr')).not.toHaveClass('planned')
     expect(screen.getByText('Delete selected').closest('tr')).not.toHaveClass('planned')
   })

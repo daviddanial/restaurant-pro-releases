@@ -41,6 +41,19 @@ describe('report helpers', () => {
     expect(text).toBe('MEASUREMENTS:\n- Length 23.4 mm (Axial, image 5)\n- Angle 98.1° (Axial, image 5)')
     expect(measurementsReportText([])).toBe('')
   })
+  it('shows a Duplicate-in-series group as one line', () => {
+    const g = (summary: string | null, t: string, groupId: string | null) => ({
+      ...row(summary, t),
+      data: JSON.stringify({ metadata: groupId ? { groupId } : {}, data: {} }),
+    })
+    const text = measurementsReportText([
+      g('Length 23.4 mm', '2026-11-11T10:01:00Z', null),
+      g(null, '2026-11-11T10:02:00Z', 'G1'),
+      g('Ellipse area 300 mm², mean 60 HU', '2026-11-11T10:02:01Z', 'G1'),
+      g(null, '2026-11-11T10:02:02Z', 'G1'),
+    ])
+    expect(text).toBe('MEASUREMENTS:\n- Length 23.4 mm (Axial, image 5)\n- Ellipse area 300 mm², mean 60 HU (Axial, image 5); copied to 2 other images of the series')
+  })
   it('labels the location', () => {
     expect(locationLabel('Liver_NC 2.00', 45, 1, false)).toBe('Liver_NC 2.00, image 45')
     expect(locationLabel(null, 1, 3, true)).toBe('Series, image 1, frame 3')
