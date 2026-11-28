@@ -19,6 +19,20 @@ import {
   type SyncPane,
 } from '../seriesSync'
 import { SeriesSyncControl } from '../components/SeriesSyncControl'
+import { ToolButton, ToolbarSeparator, useToolbarLabels } from '../components/ToolButton'
+import { ShortcutSheet } from '../components/ShortcutSheet'
+import { isPopupMenuOpen, type MenuEntry } from '../components/PopupMenu'
+import { PAGE_COMMANDS, findShortcut, shortcutText } from '../viewerShortcuts'
+import {
+  IconFullscreen,
+  IconHelp,
+  IconLayout1x1,
+  IconLayout1x2,
+  IconLayout2x2,
+  IconMpr,
+  IconPrint,
+  IconWorklist,
+} from '../icons'
 import { MeasurementUndoToast } from '../components/MeasurementUndoToast'
 import { DicomViewport, type DicomViewportHandle, type ViewportPersistence } from '../components/DicomViewport'
 import { useAuth } from '../auth'
@@ -556,6 +570,40 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     saveSyncSettings(own != null ? { ...sync, mode: own } : sync)
   }, [sync])
 
+  // ---------------------------------------------------------------- RadiAnt toolbar (page part)
+
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [exportSignal, setExportSignal] = useState(0)
+  const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement))
+  const [showLabels, setShowLabels] = useToolbarLabels()
+  useEffect(() => {
+    const on = () => setIsFullscreen(Boolean(document.fullscreenElement))
+    document.addEventListener('fullscreenchange', on)
+    return () => document.removeEventListener('fullscreenchange', on)
+  }, [])
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    else void document.documentElement.requestFullscreen?.().catch(() => {})
+  }, [])
+
+  // F8 Worklist, Ctrl+E Export images, F Full screen mode (RadiAnt keys handled for the whole page).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+      if (isPopupMenuOpen() || document.querySelector('[aria-modal="true"]')) return
+      const sc = findShortcut(e)
+      if (!sc || !PAGE_COMMANDS.has(sc.id)) return
+      if (sc.id === 'file.worklist' && shareMode) return
+      e.preventDefault()
+      if (sc.id === 'file.worklist') navigate('/worklist')
+      else if (sc.id === 'file.export') setExportSignal((n) => n + 1)
+      else if (sc.id === 'view.fullscreen') toggleFullscreen()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [navigate, shareMode, toggleFullscreen])
+
   if (!detail) {
     return (
       <div className="page">
@@ -649,42 +697,6 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               {shareMode && <span className="badge">Shared study</span>}
             </div>
 
-            <div className="viewer-layout-toggle" role="group" aria-label="Viewport layout">
-              {LAYOUT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={effectiveLayout === opt.id && !comparing && !mprMode ? 'on' : undefined}
-                  title={
-                    mprMode
-                      ? 'Exit MPR to change layout'
-                      : comparing
-                        ? 'Turn Compare off to change layout'
-                        : opt.title
-                  }
-                  disabled={mprMode || (comparing && opt.id !== '1x2')}
-                  aria-pressed={effectiveLayout === opt.id && !mprMode}
-                  onClick={() => {
-                    if (comparing || mprMode) return
-                    applyLayout(opt.id)
-                  }}
-                >
-                  {opt.label}
-                </button>
-              ))}
-              {mprEligible && (
-                <button
-                  type="button"
-                  className={mprMode ? 'on' : undefined}
-                  title="Multi-planar reconstruction (axial / sagittal / coronal)"
-                  aria-pressed={mprMode}
-                  onClick={() => (mprMode ? exitMpr() : enterMpr())}
-                >
-                  MPR
-                </button>
-              )}
-            </div>
-
             {priors.length > 0 && !mprMode && (
               <div className="viewer-compare">
                 <label className="viewer-compare-pick">
@@ -705,33 +717,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               </div>
             )}
 
-            {mprMode ? (
-              <label className="viewer-compare-sync">
-                <input
-                  type="checkbox"
-                  checked={linkViews}
-                  onChange={(e) => setLinkViews(e.target.checked)}
-                />
-                Link views
-              </label>
-            ) : (
-              <SeriesSyncControl
-                shownMode={shownSyncMode}
-                options={sync.options}
-                blocked={syncBlocked}
-                onCycle={cycleSync}
-                onToggleOption={toggleSyncOption}
-              />
-            )}
-
             <div className="viewer-topstrip-actions">
-              <ViewerExportMenu
-                studyId={study.id}
-                patientLabel={study.patientName || study.accessionNumber || study.id}
-                seriesInstanceUid={exportSeries?.seriesInstanceUid ?? null}
-                sopInstanceUid={exportInstance?.sopInstanceUid ?? null}
-                allowDicom={!shareMode}
-              />
               {!shareMode && (
                 <PatientSharePanel
                   studyId={study.id}
@@ -739,9 +725,6 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                   compact
                 />
               )}
-              <button type="button" className="btn secondary" onClick={() => setPrintOpen(true)}>
-                Print
-              </button>
               {shareMode && detail.report?.hasPdf && (
                 <button
                   type="button"
@@ -774,9 +757,6 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 </button>
               ) : (
                 <>
-                  <Link className="btn secondary" to="/worklist">
-                    Back to worklist
-                  </Link>
                   <a
                     className="btn"
                     href={`/studies/${id}/report`}
@@ -790,7 +770,98 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
             </div>
           </div>
           {/* Active stack viewport portals its tools here — never over the image. */}
-          <div ref={setToolsSlot} className="viewer-chrome-tools" />
+          <div className="viewer-toolbar" role="toolbar" aria-label="Viewer toolbar">
+            {!shareMode && (
+              <ToolButton icon={IconWorklist} label="Worklist" shortcut={shortcutText('file.worklist')} onClick={() => navigate('/worklist')} />
+            )}
+            <ViewerExportMenu
+              studyId={study.id}
+              patientLabel={study.patientName || study.accessionNumber || study.id}
+              seriesInstanceUid={exportSeries?.seriesInstanceUid ?? null}
+              sopInstanceUid={exportInstance?.sopInstanceUid ?? null}
+              allowDicom={!shareMode}
+              openSignal={exportSignal}
+            />
+            <ToolButton icon={IconPrint} label="Print" shortcut={shortcutText('file.print')} onClick={() => setPrintOpen(true)} />
+            <ToolbarSeparator />
+            <ToolButton
+              icon={effectiveLayout === '2x2' ? IconLayout2x2 : effectiveLayout === '1x2' ? IconLayout1x2 : IconLayout1x1}
+              label="Split screen"
+              shortLabel="Layout"
+              disabled={mprMode}
+              title={mprMode ? 'Exit MPR to change layout' : comparing ? 'Split screen (Compare uses 1×2; turn Compare off to change)' : 'Split screen'}
+              iconOpensMenu
+              menu={(): MenuEntry[] => [
+                ...LAYOUT_OPTIONS.map((opt): MenuEntry => ({
+                  kind: 'item',
+                  id: `layout-${opt.id}`,
+                  label: opt.title,
+                  shortcut: opt.label,
+                  checked: effectiveLayout === opt.id,
+                  disabled: comparing && opt.id !== '1x2',
+                  onSelect: () => { if (!comparing) applyLayout(opt.id) },
+                })),
+                { kind: 'separator' },
+                { kind: 'item', id: 'fullscreen', label: 'Full screen mode', shortcut: shortcutText('view.fullscreen'), checked: isFullscreen, onSelect: toggleFullscreen },
+              ]}
+              menuLabel="Split screen"
+            />
+            {mprMode ? (
+              <label className="viewer-compare-sync">
+                <input
+                  type="checkbox"
+                  checked={linkViews}
+                  onChange={(e) => setLinkViews(e.target.checked)}
+                />
+                Link views
+              </label>
+            ) : (
+              <SeriesSyncControl
+                shownMode={shownSyncMode}
+                options={sync.options}
+                blocked={syncBlocked}
+                onCycle={cycleSync}
+                onToggleOption={toggleSyncOption}
+              />
+            )}
+            <ToolbarSeparator />
+            {/* Active stack viewport portals its tools here (Browse … Transformations, Cine). */}
+            <div ref={setToolsSlot} className="viewer-chrome-tools" />
+            {mprEligible && (
+              <ToolButton
+                icon={IconMpr}
+                label="Multiplanar Reconstructions"
+                shortLabel="MPR"
+                pressed={mprMode}
+                onClick={() => (mprMode ? exitMpr() : enterMpr())}
+              />
+            )}
+            <ToolbarSeparator />
+            <ToolButton
+              icon={IconHelp}
+              label="Online help"
+              shortcut={shortcutText('help.online')}
+              shortLabel="Help"
+              onClick={() => setHelpOpen(true)}
+              menu={(): MenuEntry[] => [
+                { kind: 'item', id: 'help-online', label: 'Online help', shortcut: shortcutText('help.online'), onSelect: () => setHelpOpen(true) },
+                { kind: 'item', id: 'help-keys', label: 'Keyboard shortcuts', shortcut: shortcutText('help.shortcuts'), telerad: true, onSelect: () => setHelpOpen(true) },
+                { kind: 'separator' },
+                { kind: 'item', id: 'help-labels', label: 'Show button labels', telerad: true, checked: showLabels, onSelect: () => setShowLabels(!showLabels) },
+              ]}
+              menuLabel="Online help"
+            />
+            <span className="tb-spacer" />
+            <ToolButton
+              icon={IconFullscreen}
+              label="Full screen mode"
+              shortcut={shortcutText('view.fullscreen')}
+              shortLabel="Full screen"
+              pressed={isFullscreen}
+              onClick={toggleFullscreen}
+            />
+          </div>
+          {helpOpen && <ShortcutSheet onClose={() => setHelpOpen(false)} />}
         </div>
 
         <div className="viewer-layout">

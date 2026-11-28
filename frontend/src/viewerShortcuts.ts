@@ -78,6 +78,9 @@ export type ShortcutId =
   | 'view.reset'
   | 'view.keyImage'
   | 'file.print'
+  | 'file.worklist'
+  | 'file.export'
+  | 'view.fullscreen'
   | 'help.online'
   | 'help.shortcuts'
 
@@ -188,7 +191,10 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
   { id: 'view.reset', label: 'Reset view (window, zoom, rotation)', combos: [k('KeyR')], group: 'Image', telerad: true },
   { id: 'view.keyImage', label: 'Mark key image', combos: [k('KeyK')], group: 'Image', telerad: true },
 
+  { id: 'file.worklist', label: 'Worklist', combos: [k('F8')], group: 'Print and help' },
+  { id: 'file.export', label: 'Export images', combos: [k('KeyE', ctrl)], group: 'Print and help' },
   { id: 'file.print', label: 'Print', combos: [k('KeyP', ctrl)], group: 'Print and help' },
+  { id: 'view.fullscreen', label: 'Full screen mode', combos: [k('KeyF')], group: 'Print and help' },
   { id: 'help.online', label: 'Online help', combos: [k('F1')], group: 'Print and help' },
   { id: 'help.shortcuts', label: 'Keyboard shortcuts', combos: [k('Slash', { shift: true })], group: 'Print and help', telerad: true },
 ]
@@ -204,6 +210,15 @@ export function presetKeyFromCode(code: string): number | null {
   const m = /^(?:Digit|Numpad)([2-9])$/.exec(code)
   return m ? Number(m[1]) : null
 }
+
+/** RadiAnt Browse series ▾ (entries Telerad has; Sorting and series groups come later). */
+export const BROWSE_MENU: readonly (ShortcutId | '-')[] = [
+  'nav.prevImage', 'nav.nextImage', 'nav.skipBack', 'nav.skipForward',
+  'nav.prevSeries', 'nav.nextSeries', 'nav.firstSeries', 'nav.lastSeries',
+]
+
+/** Commands the viewer page handles (not a single pane). */
+export const PAGE_COMMANDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>(['file.worklist', 'file.export', 'view.fullscreen'])
 
 export const ZOOM_MENU: readonly (ShortcutId | '-')[] = [
   'zoom.fill', '-', 'zoom.100', 'zoom.200', 'zoom.400', 'zoom.800', '-', 'zoom.in', 'zoom.out',
@@ -285,12 +300,12 @@ const KEY_NAMES: Record<string, string> = {
   NumpadSubtract: '-',
   BracketLeft: '[',
   BracketRight: ']',
-  ArrowDown: '↓',
-  ArrowUp: '↑',
-  ArrowLeft: '←',
-  ArrowRight: '→',
-  PageDown: 'Page Down',
-  PageUp: 'Page Up',
+  ArrowDown: 'Down',
+  ArrowUp: 'Up',
+  ArrowLeft: 'Left',
+  ArrowRight: 'Right',
+  PageDown: 'Page down',
+  PageUp: 'Page up',
   Space: 'Space',
 }
 
