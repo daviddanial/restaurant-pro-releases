@@ -188,3 +188,25 @@ FoR warning outline, groupId/batch save (card 1.6).
   when a copy's slice is first shown; the report shows one line "…(image 101); copied to 238 other images of the series".
 - Ctrl+Shift+Del on the series removed 244 measurements in one action and the server rows after the Undo window.
 - Spec extras not built: ">1000 images asks first", "re-duplicate replaces the group", retry toast (not RadiAnt).
+
+## Cards 3 / 3.3–3.4 — DICOM tags + Annotations ▾ (done, FR-VW-025, FR-VW-026), 2026-11-28
+
+RadiAnt 2026.1 on P04 (Liver_Art image 51) — corrections to Prompt 03 (we followed RadiAnt):
+- **Esc closes** the tag window (from the list and from Find text...). Spec said it does not.
+- Copy selected item / Copy all items give **dcmdump-style text**, not TSV:
+  `(0002,0016) AE PACSCONNECTOR<pad to 47>   # 1, 14 Source Application Entity Title`; 3 spaces per nesting level;
+  Copy all ends with a newline. Copy value = value only.
+- Binary values are **bytes** (`00 01`, `FF D8 FF F7 ...`, 32 bytes then `...`), not hex words of 64 bytes.
+- Item rows with undefined length show **`Undefined`**; SQ / Pixel Data rows show `0`. Sequences end with a
+  **Sequence Delimitation Item `(FFFE,E0DD)`** row (missing in the spec). Compressed pixel data = offset-table Item
+  + one Item per fragment.
+- FD values as printf `%.17g` (`0.59999999999999998`, `1581.175`). FL not seen in a file yet (same format assumed).
+- Find text... matches rows on their own (no parent rows kept). Enter clears.
+- Set color list: Default · Grey · Yellow · Orange · Red · Purple · Blue · Green. Pinned rows are grey, stay pinned for
+  other images; the menu then says **Unpin**.
+- Shift+F12 also masks the **institution** (overlay) and the pane title; Telerad's HUD has no patient lines, so it masks
+  the study header (name, MRN, accession).
+
+Telerad result: Copy all on the same image is **byte-identical** to RadiAnt's (122 lines). Spec extras not built
+(not RadiAnt): audit event, masking inside the tag window, ↻ Current image button. Cross reference lines and Hide DICOM
+overlay entries wait for their own cards.
