@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import dicomImageLoader from '@cornerstonejs/dicom-image-loader'
 import {
   type Dictionary,
   type ParsedDataSet,
@@ -18,6 +17,7 @@ import {
   storePins,
 } from '../dicomTags'
 import type { DicomTagsTarget } from './DicomViewport'
+import { loadDataSet } from '../cornerstone/dicomDataSet'
 import { type MenuEntry, PopupMenu, holdViewerKeys } from './PopupMenu'
 
 /**
@@ -46,25 +46,6 @@ function initialGeometry(): Geometry {
   w = Math.min(w, vw - 16)
   h = Math.min(h, vh - 16)
   return { w, h, x: Math.max(8, (vw - w) / 2), y: Math.max(8, (vh - h) / 2) }
-}
-
-/** The parsed Part-10 file of an image (already in the loader's cache, or fetched like the image). */
-async function loadDataSet(imageId: string): Promise<ParsedDataSet> {
-  const wadouri = dicomImageLoader.wadouri as unknown as {
-    parseImageId: (id: string) => { url: string }
-    dataSetCacheManager: {
-      get: (url: string) => ParsedDataSet | undefined
-      isLoaded: (url: string) => boolean
-      load: (url: string, req: undefined, imageId: string) => Promise<ParsedDataSet>
-      unload: (url: string) => void
-    }
-  }
-  const { url } = wadouri.parseImageId(imageId)
-  const cached = wadouri.dataSetCacheManager.isLoaded(url) ? wadouri.dataSetCacheManager.get(url) : undefined
-  if (cached) return cached
-  const ds = await wadouri.dataSetCacheManager.load(url, undefined, imageId)
-  wadouri.dataSetCacheManager.unload(url) // our use is a snapshot; leave the cache count as it was
-  return ds
 }
 
 const COLOR_CSS: Record<TagColor, string | undefined> = {

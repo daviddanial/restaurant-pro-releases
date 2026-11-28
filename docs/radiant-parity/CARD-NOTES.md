@@ -222,3 +222,24 @@ RadiAnt 2026.1 on P04 (selected = red outline, not selected = green; check with 
 Telerad before: Esc deleted the selection (all panes), and with nothing selected deleted the last measurement of the
 active tool. After: cancel drawing → else deselect, never delete. Browser, real keys: Esc on a selected ellipse →
 deselected, both ellipses kept, no Undo message; Esc twice with nothing selected → nothing removed; Del still deletes.
+
+## Card 1.5 — Generate time-intensity curve (done, FR-VW-027, option A), 2026-11-28
+
+RadiAnt 2026.1 on P04 (the spec's "capture 01b" layout was unknown; observed now):
+- With an ellipse on fewer than two **panels'** series → Error box, text exactly as the spec. Ellipses on series that are
+  not shown in a panel do not count (4 series in one pane → still the error).
+- Otherwise "Time-Intensity Curve Tool": "Please select series for curve generation (hold CTRL key and click left mouse
+  button to change selection)", columns Number · Time · Modality · Series description · Patient, all selected, OK / Cancel.
+  Listed: the panels' series with an ellipse on the image shown (Art at image 51 with its ellipse → listed).
+  Time = acquisition time of that image (NC "3/15/2026 11:10:46 AM").
+- OK creates a **new series "Time-intensity curve" (Se 10001, 3 images) in an extra panel** (1×2 → 1×3):
+  image 1 = chart: x = time (NC → Delay 465 s), y = % change, yellow 0 % line with end tick, green line; under each
+  point No. / Tm / Val / % ("2 / 0s / -821.3 / 0.0%", "10 / 465s / -620.2 / -24.5%", % = (v − v0)/v0 × 100);
+  images 2..n = each source image with its ellipse, labelled "Se: 2, Im: 1".
+
+Telerad (decision 2026-11-28, option A — no virtual series / layout change): same error, same picker, the same pages in a
+floating window (Im: k/n, ↑/↓ / wheel, Esc closes). Browser, P04 Art + NC image 1: picker times match RadiAnt
+(NC 11:10:46 AM); curve labels 2/4, 0s/64s, -312.7/-755.9, 0.0%/141.7%; snapshots "Se: 2, Im: 1", "Se: 4, Im: 1";
+real keys Ctrl+Shift+E, Enter, ↓, Esc. Not built (spec extras, not RadiAnt): across-slices / across-phases tables, Copy
+table, Insert in report, adrenal washout. Unverified: how RadiAnt picks among several ellipses on one image (Telerad:
+selected first, else the first drawn).

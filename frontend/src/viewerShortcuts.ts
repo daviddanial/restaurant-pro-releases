@@ -42,6 +42,7 @@ export type ShortcutId =
   | 'measure.deleteVisible'
   | 'measure.fontSmaller'
   | 'measure.fontLarger'
+  | 'measure.timeIntensity'
   // images and series
   | 'nav.prevImage'
   | 'nav.nextImage'
@@ -196,6 +197,7 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
   { id: 'view.reset', label: 'Reset view (window, zoom, rotation)', combos: [k('KeyR')], group: 'Image', telerad: true },
   { id: 'view.keyImage', label: 'Mark key image', combos: [k('KeyK')], group: 'Image', telerad: true },
 
+  { id: 'measure.timeIntensity', label: 'Generate time-intensity curve', combos: [k('KeyE', ctrlShift)], group: 'Edit measurements' },
   { id: 'annot.toggle', label: 'Annotations', combos: [k('F12')], group: 'Annotations' },
   { id: 'annot.hidePatient', label: 'Hide patient data', combos: [k('F12', { shift: true })], group: 'Annotations' },
   { id: 'annot.hideMeasurements', label: 'Hide measurements', combos: [k('F12', { alt: true })], group: 'Annotations' },
@@ -232,6 +234,7 @@ export const BROWSE_MENU: readonly (ShortcutId | '-')[] = [
 export const PAGE_COMMANDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>([
   'file.worklist', 'file.export', 'view.fullscreen',
   'annot.toggle', 'annot.hidePatient', 'annot.hideMeasurements', 'annot.dicomTags',
+  'measure.timeIntensity',
 ])
 
 /** RadiAnt Annotations ▾ (Cross reference lines and Hide DICOM overlay come with their own cards). */
@@ -248,7 +251,6 @@ export const ZOOM_MENU: readonly (ShortcutId | '-')[] = [
  * RadiAnt user sees the whole map; they do nothing yet.
  */
 export const PLANNED_SHORTCUTS: readonly { keys: string; label: string; card: string }[] = [
-  { keys: 'Ctrl+Shift+E', label: 'Generate time-intensity curve', card: 'Edit measurements' },
 ]
 
 const BY_ID = new Map(VIEWER_SHORTCUTS.map((s) => [s.id, s]))

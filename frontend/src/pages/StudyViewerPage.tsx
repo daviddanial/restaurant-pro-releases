@@ -26,6 +26,9 @@ import { isPopupMenuOpen, type MenuEntry } from '../components/PopupMenu'
 import { ANNOTATIONS_MENU, PAGE_COMMANDS, findShortcut, getShortcut, shortcutText, type ShortcutId } from '../viewerShortcuts'
 import { MASK, toggleAnnotationsDisplay, useAnnotationsDisplay } from '../annotationsDisplay'
 import { DicomTagsWindow } from '../components/DicomTagsWindow'
+import { TicCurveWindow, TicErrorDialog, TicPickerDialog } from '../components/TimeIntensity'
+import { type TicPoint, type TicRow, pointFromHeader, ticRows } from '../timeIntensity'
+import { loadDataSet } from '../cornerstone/dicomDataSet'
 import {
   IconAnnotations,
   IconFullscreen,
@@ -38,7 +41,7 @@ import {
   IconWorklist,
 } from '../icons'
 import { MeasurementUndoToast } from '../components/MeasurementUndoToast'
-import { DicomViewport, type DicomTagsTarget, type DicomViewportHandle, type ViewportPersistence } from '../components/DicomViewport'
+import { DicomViewport, TIME_INTENSITY_EVENT, type DicomTagsTarget, type DicomViewportHandle, type ViewportPersistence } from '../components/DicomViewport'
 import { useAuth } from '../auth'
 import {
   type KeyImage,
@@ -199,6 +202,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const priorViewport = useRef<DicomViewportHandle>(null)
   const display = useAnnotationsDisplay()
   const [tagsTarget, setTagsTarget] = useState<DicomTagsTarget | null>(null)
+  const [tic, setTic] = useState<{ stage: 'error' } | { stage: 'pick'; points: TicPoint[] } | { stage: 'curve'; rows: TicRow[] } | null>(null)
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null)
   /** Images that arrived after the study was opened (KB note 15 §6). */
   const [newImages, setNewImages] = useState(0)
@@ -599,12 +603,47 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     const target = handle?.dicomTagsTarget()
     if (target) setTagsTarget(target)
   }, [mprMode, activeSlotId])
+  // RadiAnt Generate time-intensity curve (Ctrl+Shift+E): the ellipse on the image each panel shows,
+  // one point per series; fewer than two series → RadiAnt's error.
+  const ticBusy = useRef(false)
+  const startTimeIntensity = useCallback(async () => {
+    if (ticBusy.current) return
+    ticBusy.current = true
+    try {
+      const handles = [...Object.values(viewportRefs.current), priorViewport.current]
+        .filter((h): h is DicomViewportHandle => Boolean(h))
+      const points: TicPoint[] = []
+      const seen = new Set<string>()
+      for (const h of mprMode ? [] : handles) {
+        const src = await h.timeIntensitySource().catch(() => null)
+        if (!src) continue
+        const ds = await loadDataSet(src.imageId).catch(() => null)
+        if (!ds) continue
+        const pt = pointFromHeader(src, ds)
+        const key = `${pt.seriesNumber}|${pt.seriesDescription}|${src.imageId.split('/series/')[1]?.split('/')[0] ?? src.imageId}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        points.push(pt)
+      }
+      if (points.length < 2) setTic({ stage: 'error' })
+      else setTic({ stage: 'pick', points: ticRows(points).map((r) => r.point) })
+    } finally {
+      ticBusy.current = false
+    }
+  }, [mprMode])
+  useEffect(() => {
+    const on = () => { void startTimeIntensity() }
+    window.addEventListener(TIME_INTENSITY_EVENT, on)
+    return () => window.removeEventListener(TIME_INTENSITY_EVENT, on)
+  }, [startTimeIntensity])
+
   const runAnnotationCommand = useCallback((id: ShortcutId) => {
     if (id === 'annot.toggle') toggleAnnotationsDisplay('annotations')
     else if (id === 'annot.hidePatient') toggleAnnotationsDisplay('hidePatient')
     else if (id === 'annot.hideMeasurements') toggleAnnotationsDisplay('hideMeasurements')
     else if (id === 'annot.dicomTags') showDicomTags()
-  }, [showDicomTags])
+    else if (id === 'measure.timeIntensity') void startTimeIntensity()
+  }, [showDicomTags, startTimeIntensity])
   const runAnnotationCommandRef = useRef(runAnnotationCommand)
   runAnnotationCommandRef.current = runAnnotationCommand
   const annotationsMenu = (): MenuEntry[] => ANNOTATIONS_MENU.map((id): MenuEntry => {
@@ -912,6 +951,16 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
           </div>
           {helpOpen && <ShortcutSheet onClose={() => setHelpOpen(false)} />}
         </div>
+        {tic?.stage === 'error' && <TicErrorDialog onClose={() => setTic(null)} />}
+        {tic?.stage === 'pick' && (
+          <TicPickerDialog
+            points={tic.points}
+            hidePatient={display.hidePatient}
+            onOk={(sel) => setTic({ stage: 'curve', rows: ticRows(sel) })}
+            onCancel={() => setTic(null)}
+          />
+        )}
+        {tic?.stage === 'curve' && <TicCurveWindow rows={tic.rows} onClose={() => setTic(null)} />}
         {tagsTarget && (
           <DicomTagsWindow target={tagsTarget} allowDownload={!shareMode} onClose={() => setTagsTarget(null)} />
         )}

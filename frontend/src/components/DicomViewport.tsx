@@ -1,3 +1,4 @@
+import type { TicSource } from '../timeIntensity'
 import { useAnnotationsDisplay } from '../annotationsDisplay'
 import {
   forwardRef,
@@ -324,7 +325,12 @@ export type DicomViewportHandle = {
   applyWindow: (w: WindowSyncState) => void
   /** Annotations ▾ › Show DICOM tags: the image shown now and its RadiAnt-style title. */
   dicomTagsTarget: () => DicomTagsTarget | null
+  /** Ctrl+Shift+E: the ellipse on the image shown (the selected one first), with a snapshot of the pane. */
+  timeIntensitySource: () => Promise<TicSource | null>
 }
+
+/** Measurements and tools ▾ › Advanced tools › Generate time-intensity curve: handled by the page. */
+export const TIME_INTENSITY_EVENT = 'telerad:time-intensity'
 
 export type DicomTagsTarget = { imageId: string; title: string; seriesUid: string; sopUid: string }
 
@@ -1255,8 +1261,24 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     return { imageId, title: locationLabel(desc, where.instanceIndex + 1, where.frame, where.multiFrame), seriesUid, sopUid: where.sop }
   }, [getViewport, seriesDescription, seriesUid])
 
-  useImperativeHandle(ref, () => ({ currentIndex, goToIndex, cameraState, applyCamera, applyWindow, dicomTagsTarget }),
-    [currentIndex, goToIndex, cameraState, applyCamera, applyWindow, dicomTagsTarget])
+  const timeIntensitySource = useCallback(async (): Promise<TicSource | null> => {
+    const el = elementRef.current
+    const imageId = getViewport()?.getCurrentImageId()
+    const where = imageId ? stackLookupRef.current.byImageId.get(imageId) : undefined
+    if (!el || !imageId || !where) return null
+    const onImage = (annotation.state.getAnnotations(EllipticalROITool.toolName, el) || [])
+      .filter((a) => a.metadata?.referencedImageId === imageId && a.annotationUID)
+    if (!onImage.length) return null
+    const selected = new Set(annotation.selection.getAnnotationsSelected())
+    const ann = onImage.find((a) => selected.has(a.annotationUID!)) ?? onImage[0]
+    const stats = Object.values((ann.data as { cachedStats?: Record<string, { mean?: unknown }> }).cachedStats ?? {})
+      .find((v) => typeof v?.mean === 'number')
+    if (!stats) return null
+    return { imageId, mean: stats.mean as number, imageNumber: where.instanceIndex + 1, snapshot: await captureViewport(el) }
+  }, [getViewport])
+
+  useImperativeHandle(ref, () => ({ currentIndex, goToIndex, cameraState, applyCamera, applyWindow, dicomTagsTarget, timeIntensitySource }),
+    [currentIndex, goToIndex, cameraState, applyCamera, applyWindow, dicomTagsTarget, timeIntensitySource])
 
   /**
    * Magnification as RadiAnt means it: screen pixels per image pixel (100% = 1:1), using physical
@@ -2242,6 +2264,14 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     }
     if (source === 'zoom') return tableItems(ZOOM_MENU)
     const edit: MenuEntry = { kind: 'submenu', id: 'edit-measurements', label: 'Edit measurements', items: buildEditMenu() }
+    const advanced: MenuEntry = {
+      kind: 'submenu', id: 'advanced-tools', label: 'Advanced tools',
+      items: [{
+        kind: 'item', id: 'measure.timeIntensity', label: getShortcut('measure.timeIntensity').label,
+        shortcut: shortcutText('measure.timeIntensity'),
+        onSelect: () => { window.dispatchEvent(new CustomEvent(TIME_INTENSITY_EVENT)) },
+      }],
+    }
     if (source === 'image') {
       // Telerad keeps a small menu on a measurement (RadiAnt shows a tool-specific one here).
       const sel = selectedDeletable()
@@ -2271,7 +2301,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         onSelect: () => { runCommandRef.current(id) },
       }
     })
-    return [...tools, { kind: 'separator' }, edit]
+    return [...tools, { kind: 'separator' }, edit, advanced]
   }, [buildEditMenu, selectedDeletable, tool, tableItems])
 
   const windowMenuItemsRef = useRef(windowMenuItems)
