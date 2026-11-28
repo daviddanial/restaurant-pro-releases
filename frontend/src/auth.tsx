@@ -1,3 +1,4 @@
+import { clearMeasureClipboard } from './measurementClipboard'
 import {
   createContext,
   useCallback,
@@ -32,6 +33,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => {
     clearAuth()
+    clearMeasureClipboard() // copied measurements must not outlive the session
     setUser(null)
   }, [])
 
