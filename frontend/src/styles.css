@@ -2835,3 +2835,19 @@ a.btn-report:focus-visible {
 }
 .sync-badge-auto { color: #4ade80; }
 .sync-badge-manual { color: #f87171; }
+
+/* Custom window dialog (RadiAnt Ctrl+F11) */
+.cw-backdrop { position: fixed; inset: 0; z-index: 85; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 23, 0.55); }
+.cw-dialog { width: min(380px, 100%); background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 10px; padding: 0.9rem 1rem; box-shadow: 0 16px 48px rgba(0,0,0,.5); font-size: 0.8125rem; display: grid; gap: 0.55rem; }
+.cw-dialog h2 { margin: 0 0 0.2rem; font-size: 0.95rem; }
+.cw-row { display: flex; align-items: center; gap: 0.75rem; }
+.cw-row > span { min-width: 4.5rem; }
+.cw-field { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 0.5rem; }
+.cw-dialog input:not([type]), .cw-dialog input[inputmode], .cw-dialog select { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 0.3rem 0.45rem; font: inherit; min-width: 0; }
+.cw-check { color: #64748b; display: flex; gap: 0.4rem; align-items: center; }
+.cw-error { margin: 0; color: #fca5a5; }
+.cw-presets { border: 1px solid #334155; border-radius: 8px; padding: 0.5rem 0.65rem; display: grid; gap: 0.45rem; }
+.cw-presets legend { padding: 0 0.3rem; color: #94a3b8; }
+.cw-presets .cw-row input { flex: 1; }
+.cw-actions { display: flex; gap: 0.5rem; align-items: center; }
+.cw-spacer { flex: 1; }
