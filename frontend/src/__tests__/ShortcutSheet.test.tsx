@@ -18,7 +18,7 @@ describe('ShortcutSheet', () => {
 
   it('greys RadiAnt commands that are not built yet', () => {
     render(<ShortcutSheet onClose={vi.fn()} />)
-    expect(screen.getByText('Duplicate in other panels').closest('tr')).toHaveClass('planned')
+    expect(screen.getByText('Duplicate in all images of the series').closest('tr')).toHaveClass('planned')
     expect(screen.getByText('Paste').closest('tr')).not.toHaveClass('planned')
     expect(screen.getByText('Delete selected').closest('tr')).not.toHaveClass('planned')
   })
