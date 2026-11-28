@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useExportJobPoller } from '../exportApi'
+import { IconExport } from '../icons'
+import { useToolbarLabels } from './ToolButton'
+import { holdViewerKeys } from './PopupMenu'
 import {
   captureLayoutBlob,
   captureViewportBlob,
@@ -15,6 +18,8 @@ type Props = {
   disabled?: boolean
   /** When false, hide DICOM zip options (share sessions without allowDicomDownload). */
   allowDicom?: boolean
+  /** Each change opens the menu (Ctrl+E, RadiAnt "Export images"). */
+  openSignal?: number
 }
 
 export function ViewerExportMenu({
@@ -24,8 +29,15 @@ export function ViewerExportMenu({
   sopInstanceUid,
   disabled,
   allowDicom = true,
+  openSignal,
 }: Props) {
   const [open, setOpen] = useState(false)
+  const [labels] = useToolbarLabels()
+  const firstSignal = useRef(true)
+  useEffect(() => {
+    if (firstSignal.current) { firstSignal.current = false; return }
+    if (openSignal != null) setOpen(true)
+  }, [openSignal])
   const [localError, setLocalError] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const menuId = useId()
@@ -37,13 +49,16 @@ export function ViewerExportMenu({
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'Escape') { e.preventDefault(); setOpen(false) }
     }
+    // While open, the viewer's own keys stand down (its Esc handler would otherwise swallow Esc).
+    const release = holdViewerKeys()
     document.addEventListener('mousedown', onDoc)
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
     return () => {
+      release()
       document.removeEventListener('mousedown', onDoc)
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
     }
   }, [open])
 
@@ -94,16 +109,20 @@ export function ViewerExportMenu({
         : null
 
   return (
-    <div className="viewer-export" ref={rootRef}>
+    <div className="viewer-export tb-group" ref={rootRef}>
       <button
         type="button"
-        className="btn secondary"
+        className={`tb-btn ${labels ? 'with-label' : ''}`}
         disabled={disabled || busy}
         aria-expanded={open}
         aria-controls={menuId}
+        aria-haspopup="menu"
+        title="Export images (Ctrl+E)"
+        aria-label="Export images (Ctrl+E)"
         onClick={() => setOpen((v) => !v)}
       >
-        Export
+        <IconExport size={20} />
+        {labels && <span className="tb-label">Export</span>}
       </button>
       {open && (
         <div className="viewer-export-menu" id={menuId} role="menu">

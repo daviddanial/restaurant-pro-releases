@@ -115,3 +115,20 @@ Seen while testing (existing behaviour, not changed): an expired login shows "Fo
 of returning to the login page.
 Real keyboard, Chrome 154 / Ubuntu: F11 toggles Negative (no full screen), Ctrl+F11 opens Custom window, 0/1/2/5 apply
 Default / Full dynamic / CT Abdomen / CT Brain; every key's browser default is blocked.
+
+## Card 00 — Toolbar icons (done, FR-VW-023)
+
+RadiAnt 2026.1 (capture 00 + checked 2026-11-28): 20 icon buttons, no text, in five groups; tooltips "Name (key)".
+**Measurements and tools shows the last-used tool's icon** (verified: ellipse after E, angle after A, ruler after L).
+Browse ▾ writes keys as "Up", "Down", "Left", "Right", "Page up", "Page down" (Telerad menus now use the same words).
+
+Telerad: one icon row in RadiAnt's order (icons from the card's icon pack, `frontend/src/icons`): Worklist (F8, new),
+Export images (Ctrl+E, new), Print │ Split screen ▾ (layouts + Full screen F, new), Sync │ Browse ▾, Adjust image window ▾,
+Pan, Zoom ▾, Measurements ▾ │ Transformations ▾ (+ Reset view R), Cine (multi-frame) │ Key image, counter │ MPR │ Help ▾
+(Online help, Keyboard shortcuts, Show button labels) … Full screen. Top strip keeps patient info, Compare, Share, Report.
+Not shown (no Telerad feature): Open folder, PACS, Annotations (card 3.4), 3D button, Fusion, Subtraction.
+Not done from the card: the ⋯ overflow menu under 900 px (the row wraps instead), Lighthouse score, hallway test with a
+RadiAnt user. The icon pack's comments swap the rotate keys; keys come from viewerShortcuts.ts.
+Real keyboard, Chrome 154 / Ubuntu: F8 opens the worklist, Ctrl+E opens Export (Chrome's Ctrl+E blocked), F turns full
+screen on and off (reported by the page; not visible while the browser is remote-controlled for testing — confirm by
+hand). Fixed: Esc did not close the Export menu (the viewer's Esc handler swallowed it).

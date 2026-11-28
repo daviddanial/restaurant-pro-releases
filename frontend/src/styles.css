@@ -2851,3 +2851,60 @@ a.btn-report:focus-visible {
 .cw-presets .cw-row input { flex: 1; }
 .cw-actions { display: flex; gap: 0.5rem; align-items: center; }
 .cw-spacer { flex: 1; }
+
+/* ---------------------------------------------------------------- RadiAnt-order icon toolbar */
+.viewer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid #1f2937;
+}
+.viewer-toolbar .viewer-chrome-tools { display: contents; }
+.viewer-toolbar .viewer-chrome-tools .viewport-tools {
+  display: contents;
+}
+.tb-spacer { flex: 1; }
+.tb-sep { width: 1px; align-self: stretch; margin: 0.2rem 0.3rem; background: #334155; }
+.tb-group {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+.tb-group.pressed {
+  border-color: var(--accent);
+  background: rgba(13, 148, 136, 0.18);
+}
+.tb-btn, .tb-caret {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  border: 0;
+  background: transparent;
+  color: #cbd5e1;
+  cursor: pointer;
+  font: inherit;
+}
+.tb-btn { position: relative; min-width: 2.1rem; padding: 0.3rem 0.35rem; border-radius: 6px; }
+.tb-btn.with-label { min-width: 3.4rem; }
+.tb-caret { padding: 0 0.2rem; font-size: 0.6rem; color: #94a3b8; border-radius: 0 6px 6px 0; }
+.tb-btn:hover:not(:disabled), .tb-caret:hover:not(:disabled), .tb-caret.open { background: rgba(148, 163, 184, 0.16); color: #f1f5f9; }
+.tb-group.pressed .tb-btn { color: #5eead4; }
+.tb-btn:focus-visible, .tb-caret:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tb-btn:disabled, .tb-caret:disabled { opacity: 0.4; cursor: default; }
+.tb-label { font-size: 0.62rem; line-height: 1; color: #94a3b8; white-space: nowrap; }
+.viewer-toolbar .badge { margin-left: 0.3rem; }
+.viewer-toolbar .sync-control .btn.secondary {
+  background: transparent;
+  border-color: transparent;
+  color: #cbd5e1;
+  box-shadow: none;
+}
+.viewer-toolbar .sync-control .btn.secondary.tool-caret { padding: 0 0.2rem; font-size: 0.6rem; color: #94a3b8; }
+.viewer-toolbar .sync-control .btn.secondary:hover:not(:disabled) { background: rgba(148, 163, 184, 0.16); color: #f1f5f9; }
+.viewer-toolbar .viewer-export { position: relative; }

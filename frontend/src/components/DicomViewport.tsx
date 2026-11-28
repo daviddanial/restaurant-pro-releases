@@ -71,11 +71,30 @@ import {
 import { useViewerToolsSlot } from '../viewerToolsSlot'
 import { PopupMenu, isPopupMenuOpen, type MenuEntry } from './PopupMenu'
 import { ShortcutSheet } from './ShortcutSheet'
+import { ToolButton, ToolbarSeparator } from './ToolButton'
+import {
+  IconAngle,
+  IconCobbAngle,
+  IconDeleteMeasurement,
+  IconEllipseRoi,
+  IconHuProbe,
+  IconKeyImage,
+  IconKeyImageOn,
+  IconLength,
+  IconPan,
+  IconPause,
+  IconPlay,
+  IconStackScroll,
+  IconTransformations,
+  IconWindowLevel,
+  IconZoom,
+} from '../icons'
 import {
   EDIT_MEASUREMENTS_MENU,
   MEASURE_TOOL_MENU,
   TRANSFORMATIONS_MENU,
   ZOOM_MENU,
+  BROWSE_MENU,
   findShortcut,
   getShortcut,
   presetKeyFromCode,
@@ -95,8 +114,18 @@ import {
 } from '../measurementStyle'
 import { registerDelete, commitPendingDeletes } from '../measurementUndo'
 
-type MenuSource = 'image' | 'measure' | 'transform' | 'zoom' | 'window'
+type MenuSource = 'image' | 'measure' | 'transform' | 'zoom' | 'window' | 'browse'
+
+/** Icon of each measurement tool: the Measurements button shows the last one used (RadiAnt). */
+const MEASURE_ICONS: Record<MeasureTool, typeof IconLength> = {
+  length: IconLength,
+  ellipse: IconEllipseRoi,
+  angle: IconAngle,
+  cobb: IconCobbAngle,
+  probe: IconHuProbe,
+}
 const MENU_LABELS: Record<MenuSource, string> = {
+  browse: 'Browse series',
   window: 'Adjust image window',
   image: 'Measurement',
   measure: 'Measurements and tools',
@@ -503,6 +532,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   const [error, setError] = useState<string | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('wwwc')
+  const [lastMeasure, setLastMeasure] = useState<MeasureTool>('length')
+  useEffect(() => { if (isMeasureTool(tool)) setLastMeasure(tool) }, [tool])
   const [invert, setInvert] = useState(false)
   const [wl, setWl] = useState<WlState>({ center: 0, width: 0 })
   /** What set the window last ("D", "F", a preset name) — shown in the HUD while the window still matches. */
@@ -1781,6 +1812,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         setHelpOpen(true)
         return true
       case 'view.keyImage': void toggleKeyImageRef.current(); return true
+      default:
+        return false // page-level commands (worklist, export, full screen) are handled by the page
     }
   }, [deleteSelectedMeasurements, onCurrentImage, inThisSeries, bulkDelete, visiblePanes, stepFrame, hasMultiFrame,
     resetView, zoomBy, fitToWindow, setMagnification, rotateBy, toggleFlip, clearTransformations])
@@ -1883,7 +1916,10 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
 
   const menuItems = useCallback((source: MenuSource): MenuEntry[] => {
     if (source === 'window') return windowMenuItemsRef.current()
-    if (source === 'transform') return tableItems(TRANSFORMATIONS_MENU)
+    if (source === 'browse') return tableItems(BROWSE_MENU)
+    if (source === 'transform') {
+      return [...tableItems(TRANSFORMATIONS_MENU), { kind: 'separator' }, commandItem('view.reset', 'view-reset')]
+    }
     if (source === 'zoom') return tableItems(ZOOM_MENU)
     const edit: MenuEntry = { kind: 'submenu', id: 'edit-measurements', label: 'Edit measurements', items: buildEditMenu() }
     if (source === 'image') {
@@ -1920,26 +1956,6 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
 
   const windowMenuItemsRef = useRef(windowMenuItems)
   windowMenuItemsRef.current = windowMenuItems
-  const menuBtnRefs = useRef<Partial<Record<MenuSource, HTMLButtonElement | null>>>({})
-  const openMenuFrom = (source: MenuSource) => (e: ReactMouseEvent<HTMLButtonElement>) => {
-    if (ctxMenu?.source === source) { setCtxMenu(null); return }
-    const r = e.currentTarget.getBoundingClientRect()
-    setCtxMenu({ clientX: r.left, clientY: r.bottom + 2, source, keyboard: e.detail === 0 })
-  }
-  const caret = (source: MenuSource) => (
-    <button
-      ref={(el) => { menuBtnRefs.current[source] = el }}
-      className={`btn secondary tool-caret ${ctxMenu?.source === source ? 'open' : ''}`}
-      type="button"
-      aria-haspopup="menu"
-      aria-expanded={ctxMenu?.source === source}
-      aria-label={MENU_LABELS[source]}
-      title={MENU_LABELS[source]}
-      onClick={openMenuFrom(source)}
-    >
-      ▾
-    </button>
-  )
 
   useEffect(() => {
     if (!active) return
@@ -2000,76 +2016,80 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
 
   const activePreset = presets.find((p) => Math.abs(p.center - wl.center) < 0.01 && Math.abs(p.width - wl.width) < 0.01)
 
+  const keyCombo = (id: ShortcutId) => shortcutText(id)
+  const MeasureIcon = MEASURE_ICONS[lastMeasure]
+  const measureId = `tool.${lastMeasure}` as ShortcutId
+
+  // RadiAnt toolbar order for the active pane (buttons #9–#15); page-level buttons sit around it.
   const tools = showToolbar ? (
-    <div className="viewport-tools" role="toolbar" aria-label="Viewport tools">
-      <button className={`btn secondary ${tool === 'browse' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('browse')} title={`${shortcutTitle('tool.browse')}: drag up/down`}>Browse</button>
-      <button className={`btn secondary ${tool === 'wwwc' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('wwwc')} title={shortcutTitle('tool.wwwc')}>W/L</button>
-      {caret('window')}
-      <button className={`btn secondary ${tool === 'zoom' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('zoom')} title={shortcutTitle('tool.zoom')}>Zoom</button>
-      <button className={`btn secondary ${tool === 'pan' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('pan')} title={shortcutTitle('tool.pan')}>Pan</button>
-      <div className="measure-group" role="group" aria-label="Measurements and tools">
-        <button className={`btn secondary ${tool === 'length' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('length')} title={shortcutTitle('tool.length')}>Length</button>
-        <button className={`btn secondary ${tool === 'angle' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('angle')} title={`Angle: click 3 points (${shortcutText('tool.angle')})`}>Angle</button>
-        <button className={`btn secondary ${tool === 'cobb' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('cobb')} title={`Cobb angle: draw two lines (${shortcutText('tool.cobb')})`}>Cobb</button>
-        <button className={`btn secondary ${tool === 'ellipse' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('ellipse')} title={`Ellipse ROI: area and mean/min/max density (${shortcutText('tool.ellipse')})`}>Ellipse</button>
-        <button className={`btn secondary ${tool === 'probe' ? 'active-tool' : ''}`} type="button" onClick={() => setTool('probe')} title={`Density at a point, HU on CT (${shortcutText('tool.probe')})`}>HU</button>
-        {caret('measure')}
-      </div>
-      {persist?.canEdit && (
-        <button
-          className={`btn secondary ${currentKeyImage ? 'active-tool' : ''}`}
-          type="button"
-          disabled={keyBusy}
-          onClick={() => { void toggleKeyImage() }}
-          title={currentKeyImage ? 'Unmark key image (K)' : 'Mark this slice as key image (K)'}
-          aria-pressed={Boolean(currentKeyImage)}
-        >
-          {currentKeyImage ? '★ Key' : '☆ Key'}
-        </button>
-      )}
-      {selectedCount > 0 && (
-        <button
-          className="btn secondary"
-          type="button"
-          title={shortcutTitle('measure.deleteSelected')}
-          onClick={() => deleteSelectedMeasurements()}
-        >
-          Delete
-        </button>
-      )}
-      <button className={`btn secondary ${invert ? 'active-tool' : ''}`} type="button" onClick={() => setInvert((v) => !v)} title="Negative (F11, I)">Invert</button>
-      <div className="tool-group" role="group" aria-label="Zoom">
-        <button className="tool-btn" type="button" title={shortcutTitle('zoom.out')} aria-label="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>−</button>
-        <button className="tool-btn" type="button" title={shortcutTitle('zoom.fill')} onClick={fitToWindow}>Fit</button>
-        <button className="tool-btn" type="button" title={shortcutTitle('zoom.in')} aria-label="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>+</button>
-        {caret('zoom')}
-      </div>
-      <div className="tool-group" role="group" aria-label="Transformations">
-        <button className="tool-btn" type="button" title={shortcutTitle('transform.rotateCcw')} aria-label="Rotate 90° CCW" onClick={() => rotateBy(-90)}>↺</button>
-        <button className="tool-btn" type="button" title={shortcutTitle('transform.rotateCw')} aria-label="Rotate 90° CW" onClick={() => rotateBy(90)}>↻</button>
-        <button
-          className={`tool-btn ${flipped ? 'on' : ''}`}
-          type="button"
-          title={shortcutTitle('transform.flipH')}
-          aria-pressed={flipped}
-          onClick={() => toggleFlip('h')}
-        >
-          ⇋
-        </button>
-        {caret('transform')}
-      </div>
-      <button className="btn secondary" type="button" onClick={() => stepFrame(-1)}>Prev</button>
-      <button className="btn secondary" type="button" onClick={() => stepFrame(1)}>Next</button>
+    <div className="viewport-tools" role="group" aria-label="Image tools">
+      <ToolButton
+        icon={IconStackScroll}
+        label={getShortcut('tool.browse').label}
+        shortcut={keyCombo('tool.browse')}
+        shortLabel="Browse"
+        pressed={tool === 'browse'}
+        onClick={() => setTool('browse')}
+        menu={() => menuItems('browse')}
+        menuLabel="Browse series menu"
+      />
+      <ToolButton
+        icon={IconWindowLevel}
+        label={getShortcut('tool.wwwc').label}
+        shortcut={keyCombo('tool.wwwc')}
+        shortLabel="Window"
+        pressed={tool === 'wwwc'}
+        onClick={() => setTool('wwwc')}
+        menu={() => menuItems('window')}
+        menuLabel="Adjust image window"
+      />
+      <ToolButton
+        icon={IconPan}
+        label={getShortcut('tool.pan').label}
+        shortcut={keyCombo('tool.pan')}
+        shortLabel="Pan"
+        pressed={tool === 'pan'}
+        onClick={() => setTool('pan')}
+      />
+      <ToolButton
+        icon={IconZoom}
+        label={getShortcut('tool.zoom').label}
+        shortcut={keyCombo('tool.zoom')}
+        shortLabel="Zoom"
+        pressed={tool === 'zoom'}
+        onClick={() => setTool('zoom')}
+        menu={() => menuItems('zoom')}
+        menuLabel="Zoom"
+      />
+      <ToolButton
+        icon={MeasureIcon}
+        label="Measurements and tools"
+        title={`Measurements and tools: ${getShortcut(measureId).label} (${keyCombo(measureId)})`}
+        shortLabel={getShortcut(measureId).label}
+        pressed={isMeasureTool(tool)}
+        onClick={() => setTool(lastMeasure)}
+        menu={() => menuItems('measure')}
+        menuLabel="Measurements and tools"
+      />
+      <ToolbarSeparator />
+      <ToolButton
+        icon={IconTransformations}
+        label="Transformations"
+        shortLabel="Rotate/flip"
+        pressed={rotation !== 0 || flipped || flippedV ? true : undefined}
+        iconOpensMenu
+        menu={() => menuItems('transform')}
+        menuLabel="Transformations"
+      />
       {hasMultiFrame && (
         <>
-          <button
-            className={`btn secondary ${playing ? 'active-tool' : ''}`}
-            type="button"
+          <ToolButton
+            icon={playing ? IconPause : IconPlay}
+            label="Cine"
+            shortcut="Space"
+            pressed={playing}
             onClick={() => setPlaying((p) => !p)}
-            title="Space"
-          >
-            {playing ? 'Pause' : 'Play'}
-          </button>
+          />
           <label className="cine-fps" title="Frames per second">
             <span>{Math.round(fps)} fps</span>
             <input
@@ -2083,7 +2103,27 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           </label>
         </>
       )}
-      <button className="btn secondary" type="button" onClick={resetView}>Reset</button>
+      <ToolbarSeparator />
+      {persist?.canEdit && (
+        <ToolButton
+          icon={currentKeyImage ? IconKeyImageOn : IconKeyImage}
+          label={currentKeyImage ? 'Unmark key image' : 'Mark key image'}
+          shortcut={keyCombo('view.keyImage')}
+          shortLabel="Key image"
+          pressed={Boolean(currentKeyImage)}
+          disabled={keyBusy}
+          onClick={() => { void toggleKeyImage() }}
+        />
+      )}
+      {selectedCount > 0 && (
+        <ToolButton
+          icon={IconDeleteMeasurement}
+          label={getShortcut('measure.deleteSelected').label}
+          shortcut={keyCombo('measure.deleteSelected')}
+          shortLabel="Delete"
+          onClick={() => deleteSelectedMeasurements()}
+        />
+      )}
       {chipsOn && <div className="wl-presets" role="group" aria-label="Window/level presets">
         {presets.map((p) => {
           const on = activePreset?.id === p.id
@@ -2100,8 +2140,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           )
         })}
       </div>}
-      <span className="badge">{counterLabel}</span>
-      <button className="btn secondary" type="button" title={shortcutTitle('help.shortcuts')} aria-label="Keyboard shortcuts" onClick={() => setHelpOpen(true)}>?</button>
+      <span className="badge" title="Image in series">{counterLabel}</span>
     </div>
   ) : null
 
@@ -2150,7 +2189,6 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           y={ctxMenu.clientY}
           label={MENU_LABELS[ctxMenu.source]}
           focusFirst={ctxMenu.keyboard}
-          trigger={ctxMenu.source === 'image' ? null : menuBtnRefs.current[ctxMenu.source] ?? null}
           onClose={() => setCtxMenu(null)}
         />
       )}
