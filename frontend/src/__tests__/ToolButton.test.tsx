@@ -40,6 +40,22 @@ describe('ToolButton (RadiAnt toolbar button)', () => {
     expect(onClick).not.toHaveBeenCalled()
   })
 
+  it('drag tools: right-click / middle-click assign that button, without the browser menu', () => {
+    const onAssign = vi.fn()
+    const onClick = vi.fn()
+    render(<ToolButton icon={IconPan} label="Pan image" shortcut="M" onClick={onClick} onAssign={onAssign} glyphSlots={['right', 'band2']} srExtra="Mouse: right, Shift+left" />)
+    const btn = screen.getByRole('button', { name: 'Pan image (M). Mouse: right, Shift+left' })
+    fireEvent.mouseDown(btn, { button: 2 })
+    expect(onAssign).toHaveBeenCalledWith('right')
+    fireEvent.mouseDown(btn, { button: 1 })
+    expect(onAssign).toHaveBeenCalledWith('middle')
+    const ctx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    btn.dispatchEvent(ctx)
+    expect(ctx.defaultPrevented).toBe(true)
+    expect(onClick).not.toHaveBeenCalled()
+    expect(btn.querySelector('.mouse-glyph')).not.toBeNull()
+  })
+
   it('icons only by default; "Show button labels" adds the names', () => {
     render(<><ToolButton icon={IconPan} label="Pan image" shortLabel="Pan" shortcut="M" /><LabelsToggle /></>)
     expect(screen.queryByText('Pan')).toBeNull()

@@ -132,3 +132,25 @@ RadiAnt user. The icon pack's comments swap the rotate keys; keys come from view
 Real keyboard, Chrome 154 / Ubuntu: F8 opens the worklist, Ctrl+E opens Export (Chrome's Ctrl+E blocked), F turns full
 screen on and off (reported by the page; not visible while the browser is remote-controlled for testing — confirm by
 hand). Fixed: Esc did not close the Export menu (the viewer's Esc handler swallowed it).
+
+## Cards 04 / 4.1 / 4.2 + "Assign on the fly + glyph" — Mouse buttons (done, FR-VW-024)
+
+RadiAnt 2026.1, observed 2026-11-28 (P04):
+
+- Defaults: Browse yellow (left), Adjust window green (middle), Zoom pink (right), Pan blue (Shift+left),
+  Measurements purple (Alt+left). Right-click Pan → Pan pink + blue, Zoom loses pink; middle-click Zoom → Zoom
+  green, Window loses green and shows **no glyph** at all.
+- **Not kept after a restart** — every glyph is back to the defaults (the spec assumed per-user saving).
+- Shift+left-drag pans (image number and window unchanged); Ctrl+left-drag changes the window (90/190 → 70/220);
+  Alt+left-drag with Length draws a measurement. Ubuntu did not take Alt+drag for moving the window.
+- Browse drag speeds up: 10 / 100 / 200 px in about 0.4 s moved 2 / 30 / 80 images (carried from card 00).
+
+Telerad decision (2026-11-28, option 1): RadiAnt defaults for everyone, changes kept for the browser session, Help ▾ →
+"Reset mouse buttons". Bindings are shared by all panes. Browse speed: 0.2 + 0.0004 × (px/s) images per pixel.
+A right-drag no longer ends in the measurement right-click menu.
+Real mouse, Chrome 154 / Ubuntu: Browse drags of 10 / 100 / 200 px → 2 / 28 / 75 images (RadiAnt 2 / 30 / 80 with the same
+drags); Ctrl+left-drag changes the window; Shift+left-drag pans; Alt+left-drag draws Length (window did not move);
+right-click on the Pan icon moves "right" from Zoom to Pan with no browser menu, then right-drag pans.
+Fixed: on Linux Chrome fires contextmenu on right-button *press*, so a right-drag ended in the measurement menu — the
+menu now waits for the release and opens only without movement. Also fixed (from the toolbar change, dev-only under
+StrictMode): the Export menu opened by itself on page load and paused the viewer's keys.
