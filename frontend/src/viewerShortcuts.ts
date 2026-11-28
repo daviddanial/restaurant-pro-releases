@@ -83,8 +83,13 @@ export type ShortcutId =
   | 'view.fullscreen'
   | 'help.online'
   | 'help.shortcuts'
+  // Annotations ▾
+  | 'annot.toggle'
+  | 'annot.hidePatient'
+  | 'annot.hideMeasurements'
+  | 'annot.dicomTags'
 
-export type ShortcutGroup = 'Tools' | 'Edit measurements' | 'Images and series' | 'Transformations' | 'Zoom' | 'Image window' | 'Image' | 'Print and help'
+export type ShortcutGroup = 'Tools' | 'Edit measurements' | 'Images and series' | 'Transformations' | 'Zoom' | 'Image window' | 'Image' | 'Annotations' | 'Print and help'
 
 export type Shortcut = {
   id: ShortcutId
@@ -191,6 +196,12 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
   { id: 'view.reset', label: 'Reset view (window, zoom, rotation)', combos: [k('KeyR')], group: 'Image', telerad: true },
   { id: 'view.keyImage', label: 'Mark key image', combos: [k('KeyK')], group: 'Image', telerad: true },
 
+  { id: 'annot.toggle', label: 'Annotations', combos: [k('F12')], group: 'Annotations' },
+  { id: 'annot.hidePatient', label: 'Hide patient data', combos: [k('F12', { shift: true })], group: 'Annotations' },
+  { id: 'annot.hideMeasurements', label: 'Hide measurements', combos: [k('F12', { alt: true })], group: 'Annotations' },
+  // Ubuntu desktops open a terminal on Ctrl+Alt+T before the browser sees it: the menu entry works there.
+  { id: 'annot.dicomTags', label: 'Show DICOM tags', combos: [k('KeyT', { ctrl: true, alt: true })], group: 'Annotations' },
+
   { id: 'file.worklist', label: 'Worklist', combos: [k('F8')], group: 'Print and help' },
   { id: 'file.export', label: 'Export images', combos: [k('KeyE', ctrl)], group: 'Print and help' },
   { id: 'file.print', label: 'Print', combos: [k('KeyP', ctrl)], group: 'Print and help' },
@@ -218,7 +229,15 @@ export const BROWSE_MENU: readonly (ShortcutId | '-')[] = [
 ]
 
 /** Commands the viewer page handles (not a single pane). */
-export const PAGE_COMMANDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>(['file.worklist', 'file.export', 'view.fullscreen'])
+export const PAGE_COMMANDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>([
+  'file.worklist', 'file.export', 'view.fullscreen',
+  'annot.toggle', 'annot.hidePatient', 'annot.hideMeasurements', 'annot.dicomTags',
+])
+
+/** RadiAnt Annotations ▾ (Cross reference lines and Hide DICOM overlay come with their own cards). */
+export const ANNOTATIONS_MENU: readonly (ShortcutId | '-')[] = [
+  'annot.toggle', 'annot.hidePatient', 'annot.hideMeasurements', '-', 'annot.dicomTags',
+]
 
 export const ZOOM_MENU: readonly (ShortcutId | '-')[] = [
   'zoom.fill', '-', 'zoom.100', 'zoom.200', 'zoom.400', 'zoom.800', '-', 'zoom.in', 'zoom.out',
@@ -229,10 +248,6 @@ export const ZOOM_MENU: readonly (ShortcutId | '-')[] = [
  * RadiAnt user sees the whole map; they do nothing yet.
  */
 export const PLANNED_SHORTCUTS: readonly { keys: string; label: string; card: string }[] = [
-  { keys: 'F12', label: 'Toggle annotations', card: 'Annotations' },
-  { keys: 'Shift+F12', label: 'Hide patient data', card: 'Annotations' },
-  { keys: 'Alt+F12', label: 'Hide measurements', card: 'Annotations' },
-  { keys: 'Ctrl+Alt+T', label: 'Show DICOM tags', card: 'DICOM tags' },
   { keys: 'Ctrl+Shift+E', label: 'Generate time-intensity curve', card: 'Edit measurements' },
 ]
 

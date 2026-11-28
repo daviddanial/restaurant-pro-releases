@@ -23,8 +23,11 @@ import { SeriesSyncControl } from '../components/SeriesSyncControl'
 import { ToolButton, ToolbarSeparator, useToolbarLabels } from '../components/ToolButton'
 import { ShortcutSheet } from '../components/ShortcutSheet'
 import { isPopupMenuOpen, type MenuEntry } from '../components/PopupMenu'
-import { PAGE_COMMANDS, findShortcut, shortcutText } from '../viewerShortcuts'
+import { ANNOTATIONS_MENU, PAGE_COMMANDS, findShortcut, getShortcut, shortcutText, type ShortcutId } from '../viewerShortcuts'
+import { MASK, toggleAnnotationsDisplay, useAnnotationsDisplay } from '../annotationsDisplay'
+import { DicomTagsWindow } from '../components/DicomTagsWindow'
 import {
+  IconAnnotations,
   IconFullscreen,
   IconHelp,
   IconLayout1x1,
@@ -35,7 +38,7 @@ import {
   IconWorklist,
 } from '../icons'
 import { MeasurementUndoToast } from '../components/MeasurementUndoToast'
-import { DicomViewport, type DicomViewportHandle, type ViewportPersistence } from '../components/DicomViewport'
+import { DicomViewport, type DicomTagsTarget, type DicomViewportHandle, type ViewportPersistence } from '../components/DicomViewport'
 import { useAuth } from '../auth'
 import {
   type KeyImage,
@@ -194,6 +197,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     }
   }, [studyId, shareMode, canEdit, user?.role, keyImages, reloadKeyImages])
   const priorViewport = useRef<DicomViewportHandle>(null)
+  const display = useAnnotationsDisplay()
+  const [tagsTarget, setTagsTarget] = useState<DicomTagsTarget | null>(null)
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null)
   /** Images that arrived after the study was opened (KB note 15 §6). */
   const [newImages, setNewImages] = useState(0)
@@ -587,6 +592,37 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     else void document.documentElement.requestFullscreen?.().catch(() => {})
   }, [])
 
+  // RadiAnt Annotations ▾: F12, Shift+F12, Alt+F12 for every pane; Ctrl+Alt+T for the active pane's image.
+  const showDicomTags = useCallback(() => {
+    if (mprMode) return
+    const handle = activeSlotId === 'prior' ? priorViewport.current : viewportRefs.current[activeSlotId]
+    const target = handle?.dicomTagsTarget()
+    if (target) setTagsTarget(target)
+  }, [mprMode, activeSlotId])
+  const runAnnotationCommand = useCallback((id: ShortcutId) => {
+    if (id === 'annot.toggle') toggleAnnotationsDisplay('annotations')
+    else if (id === 'annot.hidePatient') toggleAnnotationsDisplay('hidePatient')
+    else if (id === 'annot.hideMeasurements') toggleAnnotationsDisplay('hideMeasurements')
+    else if (id === 'annot.dicomTags') showDicomTags()
+  }, [showDicomTags])
+  const runAnnotationCommandRef = useRef(runAnnotationCommand)
+  runAnnotationCommandRef.current = runAnnotationCommand
+  const annotationsMenu = (): MenuEntry[] => ANNOTATIONS_MENU.map((id): MenuEntry => {
+    if (id === '-') return { kind: 'separator' }
+    const sc = getShortcut(id)
+    const checked = id === 'annot.toggle' ? display.annotations
+      : id === 'annot.hidePatient' ? display.hidePatient
+        : id === 'annot.hideMeasurements' ? display.hideMeasurements : undefined
+    const linux = id === 'annot.dicomTags' && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)
+    return {
+      kind: 'item', id, label: sc.label, shortcut: shortcutText(id), checked,
+      disabled: id === 'annot.dicomTags' && mprMode,
+      title: id === 'annot.dicomTags' && mprMode ? 'Exit MPR to see the tags of an image'
+        : linux ? 'On Ubuntu Ctrl+Alt+T opens a terminal; use this menu entry' : undefined,
+      onSelect: () => runAnnotationCommand(id),
+    }
+  })
+
   // F8 Worklist, Ctrl+E Export images, F Full screen mode (RadiAnt keys handled for the whole page).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -596,10 +632,11 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       const sc = findShortcut(e)
       if (!sc || !PAGE_COMMANDS.has(sc.id)) return
       if (sc.id === 'file.worklist' && shareMode) return
-      e.preventDefault()
+      e.preventDefault() // also keeps F12 from opening the browser's developer tools
       if (sc.id === 'file.worklist') navigate('/worklist')
       else if (sc.id === 'file.export') setExportSignal((n) => n + 1)
       else if (sc.id === 'view.fullscreen') toggleFullscreen()
+      else runAnnotationCommandRef.current(sc.id)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -668,10 +705,10 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
         <div className="viewer-topstrip">
           <div className="viewer-topstrip-row">
             <div className="viewer-topstrip-id">
-              <strong>{study.patientName || 'Unknown patient'}</strong>
+              <strong>{display.hidePatient ? MASK : study.patientName || 'Unknown patient'}</strong>
               {!shareMode && <OrderFlags study={study} />}
-              <span className="muted">MRN {study.patientMrn || '—'}</span>
-              <span className="mono muted">{study.accessionNumber || '—'}</span>
+              <span className="muted">MRN {display.hidePatient ? MASK : study.patientMrn || '—'}</span>
+              <span className="mono muted">{display.hidePatient ? MASK : study.accessionNumber || '—'}</span>
               <span className="muted">{study.modality || '—'}</span>
             </div>
             <div className="viewer-topstrip-meta">
@@ -825,6 +862,16 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 onToggleOption={toggleSyncOption}
               />
             )}
+            <ToolButton
+              icon={IconAnnotations}
+              label="Toggle annotations"
+              shortcut={shortcutText('annot.toggle')}
+              shortLabel="Annotations"
+              pressed={display.annotations}
+              onClick={() => toggleAnnotationsDisplay('annotations')}
+              menu={annotationsMenu}
+              menuLabel="Annotations"
+            />
             <ToolbarSeparator />
             {/* Active stack viewport portals its tools here (Browse … Transformations, Cine). */}
             <div ref={setToolsSlot} className="viewer-chrome-tools" />
@@ -865,6 +912,9 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
           </div>
           {helpOpen && <ShortcutSheet onClose={() => setHelpOpen(false)} />}
         </div>
+        {tagsTarget && (
+          <DicomTagsWindow target={tagsTarget} allowDownload={!shareMode} onClose={() => setTagsTarget(null)} />
+        )}
 
         <div className="viewer-layout">
           <aside className="viewer-series" aria-label="Series">
@@ -987,6 +1037,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                     cineRate={priorInstance.cineRate}
                     frameTime={priorInstance.frameTime}
                     modality={priorSeries.modality || priorStudy.modality}
+                    seriesDescription={priorSeries.seriesDescription}
                     onInstanceChange={setPriorInstanceIdx}
                     onProgress={(progress) => onSlotProgress('prior', progress)}
                     active={activeSlotId === 'prior'}

@@ -1,3 +1,4 @@
+import { useAnnotationsDisplay } from '../annotationsDisplay'
 import {
   forwardRef,
   useCallback,
@@ -232,6 +233,8 @@ type Props = {
   cineRate?: number | null
   frameTime?: number | null
   modality?: string | null
+  /** For titles when there is no `persist` (prior study pane). */
+  seriesDescription?: string | null
   onInstanceChange: (idx: number) => void
   /** Position through the stack after a user-driven move; drives scroll sync. */
   onProgress?: (progress: StackProgress) => void
@@ -319,7 +322,11 @@ export type DicomViewportHandle = {
   cameraState: () => CameraSyncState | null
   applyCamera: (state: CameraSyncState) => void
   applyWindow: (w: WindowSyncState) => void
+  /** Annotations ▾ › Show DICOM tags: the image shown now and its RadiAnt-style title. */
+  dicomTagsTarget: () => DicomTagsTarget | null
 }
+
+export type DicomTagsTarget = { imageId: string; title: string; seriesUid: string; sopUid: string }
 
 type MeasureTool = 'length' | 'angle' | 'cobb' | 'ellipse' | 'probe'
 /** 'browse' = RadiAnt "Browse series": left-drag up/down steps through the images. */
@@ -490,6 +497,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   cineRate,
   frameTime,
   modality,
+  seriesDescription = null,
   onInstanceChange,
   onProgress,
   active = true,
@@ -648,6 +656,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     window.addEventListener('storage', onStorage)
     return () => { window.removeEventListener(PRESETS_EVENT, reload); window.removeEventListener('storage', onStorage) }
   }, [])
+  const display = useAnnotationsDisplay()
   const current = stack[stackIndex]
   const counterLabel = current
     ? hasMultiFrame
@@ -1238,8 +1247,16 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     }
   }, [getViewport])
 
-  useImperativeHandle(ref, () => ({ currentIndex, goToIndex, cameraState, applyCamera, applyWindow }),
-    [currentIndex, goToIndex, cameraState, applyCamera, applyWindow])
+  const dicomTagsTarget = useCallback((): DicomTagsTarget | null => {
+    const imageId = getViewport()?.getCurrentImageId()
+    const where = imageId ? stackLookupRef.current.byImageId.get(imageId) : undefined
+    if (!imageId || !where) return null
+    const desc = persistRef.current?.seriesDescription ?? seriesDescription
+    return { imageId, title: locationLabel(desc, where.instanceIndex + 1, where.frame, where.multiFrame), seriesUid, sopUid: where.sop }
+  }, [getViewport, seriesDescription, seriesUid])
+
+  useImperativeHandle(ref, () => ({ currentIndex, goToIndex, cameraState, applyCamera, applyWindow, dicomTagsTarget }),
+    [currentIndex, goToIndex, cameraState, applyCamera, applyWindow, dicomTagsTarget])
 
   /**
    * Magnification as RadiAnt means it: screen pixels per image pixel (100% = 1:1), using physical
@@ -2478,7 +2495,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   ) : null
 
   return (
-    <div className="viewport">
+    <div className={`viewport${display.hideMeasurements ? ' hide-measurements' : ''}`}>
       <div
         ref={elementRef}
         className="viewport-canvas cs-viewport"
@@ -2505,6 +2522,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       )}
       {error && <div className="viewport-overlay error">{error}</div>}
       <div className="viewport-hud">
+        {display.annotations && <>
         <div>{wl.width > 0 ? windowHudText(wl, wlTag, invert) : 'WL: DICOM'}</div>
         <div>
           Zoom {Math.round(zoomLevel * 100)}%
@@ -2513,6 +2531,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         <div>{counterLabel}</div>
         {playing && <div>Cine {Math.round(fps)} fps</div>}
         {currentKeyImage && <div className="hud-key">★ Key image</div>}
+        </>}
+        {/* Not an annotation: a save failure stays visible with F12 too. */}
         {saveError && <div className="hud-warn">⚠ Not saved — check connection</div>}
       </div>
       {ctxMenu && (
