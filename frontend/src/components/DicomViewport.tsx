@@ -487,7 +487,7 @@ function applyWl(viewport: Types.IStackViewport, wl: WlState) {
  * Cornerstone3D stack viewport: WADO-URI DICOM bytes with W/L, zoom, pan, invert,
  * stack scroll, cine, and length measurement (mm when PixelSpacing is present).
  * Finished lengths can be selected and removed (Delete / Backspace, right-click
- * Delete, or the contextual toolbar Delete); Esc cancels an unfinished draw.
+ * Delete, or the contextual toolbar Delete); Esc cancels an unfinished draw, otherwise deselects.
  */
 export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function DicomViewport({
   studyUid,
@@ -1409,17 +1409,6 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     return deleteAnnotationUids(annotation.selection.getAnnotationsSelected())
   }, [deleteAnnotationUids])
 
-  /** Remove the most recently added measurement of the active tool on this viewport (Esc "undo last"). */
-  const deleteLastMeasurement = useCallback((toolName: string) => {
-    const el = elementRef.current
-    if (!el) return false
-    const anns = (annotation.state.getAnnotations(toolName, el) || [])
-      .filter((a) => a.annotationUID && !annotation.locking.isAnnotationLocked(a.annotationUID))
-    if (anns.length === 0) return false
-    const last = anns[anns.length - 1]
-    if (!last?.annotationUID) return false
-    return deleteAnnotationUids([last.annotationUID])
-  }, [deleteAnnotationUids])
 
   // ---------------------------------------------------------------- saved measurements
 
@@ -1735,7 +1724,6 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     if (pendingUid) {
       annotation.state.removeAnnotation(pendingUid)
     }
-    // Do not clear selection here — Esc may still need to delete a selected prior.
     refreshAnnotations()
     return true
   }, [toolGroupId, refreshAnnotations])
@@ -2305,13 +2293,12 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           setCtxMenu(null)
           return
         }
-        // 1) Abort an unfinished draw only — do not also delete prior lengths.
+        // RadiAnt 2026.1 (checked 2026-11-28): Esc cancels a drawing in progress, otherwise it only
+        // deselects. It never deletes a measurement (Del does).
         if (cancelUnfinishedMeasurement()) return
-        // 2) Delete any selected finished measurement.
-        if (deleteSelectedMeasurements()) return
-        // 3) Length active + nothing selected → remove the last length (undo last draw).
-        if (isMeasureTool(tool)) {
-          deleteLastMeasurement(MEASURE_TOOL_NAMES[tool])
+        if (annotation.selection.getAnnotationsSelectedCount() > 0) {
+          annotation.selection.deselectAnnotation()
+          refreshAnnotations()
         }
         return
       }
@@ -2333,10 +2320,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     return () => { window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onKeyUp, true) }
   }, [
     active,
-    deleteSelectedMeasurements,
-    deleteLastMeasurement,
     cancelUnfinishedMeasurement,
-    tool,
+    refreshAnnotations,
   ])
 
   /** Apply a window from a preset / key / dialog; `label` is what the HUD shows ("D", "F", name, or none). */

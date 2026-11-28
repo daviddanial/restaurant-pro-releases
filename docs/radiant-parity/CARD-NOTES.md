@@ -165,8 +165,8 @@ pixel position** (the spec's "skip shapes on non-parallel planes" is for Duplica
 Telerad: same behaviour, tested in the browser (image 60 copies saved; Vein; sagittal by pixel position, area changes
 with pixel size as in RadiAnt). Ctrl+Shift+C is always taken by the viewer (blocks the DevTools inspector).
 
-**Gap for the user to decide (existing behaviour, not changed):** in Telerad Esc deletes the selected measurement(s), and
-selection spans all panes; in RadiAnt Esc only deselects.
+**Gap for the user to decide:** in Telerad Esc deleted the selected measurement(s); in RadiAnt Esc only deselects.
+— **Decided and FIXED 2026-11-28** (see "Esc in the viewer" below).
 
 ## Card 1.3 — Duplicate in other panels (done, FR-VW-017)
 
@@ -210,3 +210,15 @@ RadiAnt 2026.1 on P04 (Liver_Art image 51) — corrections to Prompt 03 (we foll
 Telerad result: Copy all on the same image is **byte-identical** to RadiAnt's (122 lines). Spec extras not built
 (not RadiAnt): audit event, masking inside the tag window, ↻ Current image button. Cross reference lines and Hide DICOM
 overlay entries wait for their own cards.
+
+## Esc in the viewer (bug fix, FR-VW-003 amended), 2026-11-28
+
+RadiAnt 2026.1 on P04 (selected = red outline, not selected = green; check with the pointer away, yellow = hover):
+- Esc during a drawing cancels it; releasing the mouse afterwards draws nothing.
+- Esc with a selected measurement **deselects** it.
+- Esc with nothing selected does **nothing** (the last measurement stays). A just-drawn measurement is not selected.
+- Esc never deletes; Del deletes the selection.
+
+Telerad before: Esc deleted the selection (all panes), and with nothing selected deleted the last measurement of the
+active tool. After: cancel drawing → else deselect, never delete. Browser, real keys: Esc on a selected ellipse →
+deselected, both ellipses kept, no Undo message; Esc twice with nothing selected → nothing removed; Del still deletes.
