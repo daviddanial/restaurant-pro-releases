@@ -65,6 +65,7 @@ import {
 import { CustomWindowDialog } from './CustomWindowDialog'
 import {
   getClipboard,
+  parallel as parallelPlanes,
   placePoints,
   setClipboard,
   subscribeClipboard,
@@ -1450,11 +1451,21 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       const d = (evt as CustomEvent).detail as { annotation?: AnnotationLike; changeType?: string }
       const ann = d?.annotation
       if (!ann?.annotationUID || !ann.metadata?.toolName || !measureNames.has(ann.metadata.toolName)) return
-      if (evt.type === ToolsEnums.Events.ANNOTATION_MODIFIED && !SAVE_CHANGE_TYPES.has(d.changeType ?? '')) return
       const imageId = ann.metadata.referencedImageId
       if (!imageId || !stackLookupRef.current.byImageId.has(imageId)) return
       if (annotation.locking.isAnnotationLocked(ann.annotationUID)) return
-      scheduleSave(ann.annotationUID)
+      const uid = ann.annotationUID
+      if (evt.type === ToolsEnums.Events.ANNOTATION_MODIFIED && !SAVE_CHANGE_TYPES.has(d.changeType ?? '')) {
+        // Values computed for the first time (a duplicated copy on a slice not shown before):
+        // store them if the saved row has none yet.
+        if (d.changeType !== 'StatsUpdated' || !persistRef.current) return
+        void loadMeasurements(persistRef.current.studyId).then((rows) => {
+          const row = rows.get(uid)
+          if (row && !row.summary && measurementSummary(ann.metadata.toolName!, ann.data.cachedStats) != null) scheduleSave(uid)
+        }).catch(() => {})
+        return
+      }
+      scheduleSave(uid)
     }
     eventTarget.addEventListener(ToolsEnums.Events.ANNOTATION_COMPLETED, onEvent)
     eventTarget.addEventListener(ToolsEnums.Events.ANNOTATION_MODIFIED, onEvent)
@@ -1827,6 +1838,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     return toClipItems(uids)
   }, [toClipItems])
 
+  const selectedItemsRef = useRef(selectedItems)
+  selectedItemsRef.current = selectedItems
+
   /** Other panes (count = how many would receive a duplicate). */
   const otherPanes = useCallback((items: ClipItem[] | null): number => {
     const detail: DuplicateDetail = { source: viewportId, items, count: 0 }
@@ -1844,18 +1858,24 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       .map((a) => a.annotationUID!)
   }, [getViewport])
 
-  /** Paste onto the image this pane shows; the copies are selected and saved like new drawings. */
-  const pasteMeasurements = useCallback((fromItems?: ClipItem[]): boolean => {
-    const clip = fromItems ?? getClipboard()
+  /**
+   * Put clipboard items on one image of this pane (paste, duplicate). Same patient position for
+   * parallel planes of the same study, otherwise same pixel position; `skipNonParallel` drops images of
+   * another orientation (a localiser inside the series). Returns the new annotation ids.
+   */
+  const placeOnImage = useCallback((
+    imageId: string,
+    items: ClipItem[],
+    opts: { select: boolean; groupId?: string; skipNonParallel?: boolean },
+  ): string[] => {
     const el = elementRef.current
     const viewport = getViewport()
-    const imageId = viewport?.getCurrentImageId()
-    if (!clip.length || !el || !viewport || !imageId) return false
+    if (!el || !viewport) return []
     const { normal, origin } = planeOf(imageId)
     const cam = viewport.getCamera()
-    annotation.selection.deselectAnnotation()
     const added: string[] = []
-    for (const item of clip) {
+    for (const item of items) {
+      if (opts.skipNonParallel && item.normal && normal && !parallelPlanes(item.normal, normal)) continue
       let points: ClipVec3[]
       try {
         points = placePoints(item, {
@@ -1875,18 +1895,82 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         invalidated: true,
         isLocked: false,
         isVisible: true,
-        metadata: { ...item.metadata, toolName: item.toolName, referencedImageId: imageId, viewPlaneNormal: cam.viewPlaneNormal, viewUp: cam.viewUp },
+        metadata: {
+          ...item.metadata,
+          ...(opts.groupId ? { groupId: opts.groupId } : {}),
+          toolName: item.toolName,
+          referencedImageId: imageId,
+          viewPlaneNormal: cam.viewPlaneNormal,
+          viewUp: cam.viewUp,
+        },
         data: { handles, label: item.label, cachedStats: {} },
       }
       try { annotation.state.addAnnotation(ann as never, el) } catch { continue }
-      annotation.selection.setAnnotationSelected(uid, true, true)
+      if (opts.select) annotation.selection.setAnnotationSelected(uid, true, true)
       added.push(uid)
+    }
+    return added
+  }, [getViewport, studyUid])
+
+  const uidsOnCurrentImageRef = useRef(uidsOnCurrentImage)
+  uidsOnCurrentImageRef.current = uidsOnCurrentImage
+
+  /** Paste onto the image this pane shows; the copies are selected and saved like new drawings. */
+  const pasteMeasurements = useCallback((fromItems?: ClipItem[]): boolean => {
+    const clip = fromItems ?? getClipboard()
+    const imageId = getViewport()?.getCurrentImageId()
+    if (!clip.length || !imageId) return false
+    annotation.selection.deselectAnnotation()
+    const added = placeOnImage(imageId, clip, { select: true })
+    if (!added.length) return false
+    refreshAnnotations()
+    if (persistRef.current?.canEdit) for (const uid of added) scheduleSaveRef.current(uid)
+    return true
+  }, [getViewport, placeOnImage, refreshAnnotations])
+
+  /** The selected measurement(s) of this image, or the only one on it (RadiAnt Shift+Alt+D source). */
+  const duplicateSourceUids = useCallback((): string[] => {
+    const names = new Set(Object.values(MEASURE_TOOL_NAMES))
+    const current = getViewport()?.getCurrentImageId()
+    const sel = annotation.selection.getAnnotationsSelected().filter((uid) => {
+      const m = (annotation.state.getAnnotation(uid)?.metadata ?? {}) as { toolName?: string; referencedImageId?: string }
+      return names.has(m.toolName ?? '') && m.referencedImageId === current
+    })
+    if (sel.length) return sel
+    const uids = uidsOnCurrentImageRef.current()
+    return uids.length === 1 ? uids : []
+  }, [getViewport])
+  const duplicateSource = useCallback((): ClipItem[] => toClipItems(duplicateSourceUids()), [toClipItems, duplicateSourceUids])
+
+  /**
+   * RadiAnt Duplicate in all images of the series (Shift+Alt+D): the measurement is copied onto every
+   * other image of the series at the same patient position, each with its own values, no message.
+   * The copies share a group id (one line in the report) and are saved like new drawings.
+   */
+  const duplicateInSeries = useCallback((): boolean => {
+    const sourceUids = duplicateSourceUids()
+    const items = toClipItems(sourceUids)
+    const viewport = getViewport()
+    const current = viewport?.getCurrentImageId()
+    if (!items.length || !current) return false
+    const groupId = utilities.uuidv4()
+    // The source joins the group: the report shows it once with "copied to N images".
+    for (const uid of sourceUids) {
+      const a = annotation.state.getAnnotation(uid)
+      if (!a || annotation.locking.isAnnotationLocked(uid)) continue
+      ;(a.metadata as unknown as Record<string, unknown>).groupId = groupId
+      if (persistRef.current?.canEdit) scheduleSaveRef.current(uid)
+    }
+    const added: string[] = []
+    for (const entry of stackRef.current) {
+      if (entry.imageId === current) continue
+      added.push(...placeOnImage(entry.imageId, items, { select: false, groupId, skipNonParallel: true }))
     }
     if (!added.length) return false
     refreshAnnotations()
     if (persistRef.current?.canEdit) for (const uid of added) scheduleSaveRef.current(uid)
     return true
-  }, [getViewport, studyUid, refreshAnnotations])
+  }, [duplicateSourceUids, toClipItems, getViewport, placeOnImage, refreshAnnotations])
 
   // RadiAnt Duplicate in other panels: paste onto the image each other pane shows (same rules as Paste:
   // same patient position for parallel planes of the same study, otherwise same pixel position).
@@ -1989,9 +2073,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         if (items.length) otherPanes(items)
         return true // Chrome's Ctrl+Shift+D (bookmark all tabs) must not open over the viewer
       }
-      // Duplicate in all images of the series: card 1.2.
       case 'measure.duplicateSeries':
-        return false
+        duplicateInSeries()
+        return true
       case 'nav.nextImage': stepFrame(1); return true
       case 'nav.prevImage': stepFrame(-1); return true
       // RadiAnt: Page Down / Page Up skip 10 images and wrap around like the arrows.
@@ -2042,7 +2126,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         return false // page-level commands (worklist, export, full screen) are handled by the page
     }
   }, [deleteSelectedMeasurements, onCurrentImage, inThisSeries, bulkDelete, visiblePanes, stepFrame, hasMultiFrame,
-    copySelected, toClipItems, pasteMeasurements, uidsOnCurrentImage, selectedItems, otherPanes,
+    copySelected, toClipItems, pasteMeasurements, uidsOnCurrentImage, selectedItems, otherPanes, duplicateInSeries,
     resetView, zoomBy, fitToWindow, setMagnification, rotateBy, toggleFlip, clearTransformations])
   const presetsRef = useRef(presets)
   presetsRef.current = presets
@@ -2067,7 +2151,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         : persistRef.current && !persistRef.current.canEdit ? { disabled: true, title: 'Read-only: measurements cannot be added' } : {},
       'measure.duplicatePanels': otherPanes(null) === 0 ? { disabled: true, title: 'Needs two or more panels' }
         : selectedItems().length === 0 ? { disabled: true, title: 'No measurement selected' } : {},
-      'measure.duplicateSeries': { disabled: true, title: NOT_YET },
+      'measure.duplicateSeries': stack.length < 2 ? { disabled: true, title: 'Only one image in this series' }
+        : duplicateSource().length === 0 ? { disabled: true, title: 'Select a measurement (or have exactly one on this image)' } : {},
       'measure.deleteSelected': state(sel.unlocked.length, sel.locked, 'No measurement selected'),
       'measure.deleteImage': state(img.unlocked.length, img.locked, 'No measurements on this image'),
       'measure.deleteSeries': state(series.unlocked.length, series.locked, 'No measurements in this series'),
@@ -2085,7 +2170,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           ...enabled[id],
           onSelect: () => { runCommandRef.current(id) },
         })
-  }, [selectedDeletable, onCurrentImage, inThisSeries, visiblePanes, uidsOnCurrentImage, clipCount, otherPanes, selectedItems])
+  }, [selectedDeletable, onCurrentImage, inThisSeries, visiblePanes, uidsOnCurrentImage, clipCount, otherPanes, selectedItems,
+    duplicateSource, stack.length])
 
   const commandItem = useCallback((id: ShortcutId, key: string, extra: Partial<MenuEntry & { kind: 'item' }> = {}): MenuEntry => ({
     kind: 'item',

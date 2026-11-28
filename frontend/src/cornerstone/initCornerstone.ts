@@ -1,3 +1,4 @@
+import { PartialEllipticalROITool } from './partialEllipseTool'
 import {
   init as csInit,
   volumeLoader,
@@ -91,7 +92,8 @@ export function ensureCornerstoneInit(): Promise<void> {
         addTool(LengthTool)
         addTool(AngleTool)
         addTool(CobbAngleTool)
-        addTool(EllipticalROITool)
+        // RadiAnt: values of the part inside the image when the ellipse crosses the edge.
+        addTool(PartialEllipticalROITool)
         addTool(StackProbeTool)
         addTool(CrosshairsTool)
         addTool(TrackballRotateTool)
