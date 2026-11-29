@@ -30,6 +30,16 @@ export class StackProbeTool extends ProbeTool {
     }
   }
 
+  /**
+   * The value label is clickable too (Bug B): RadiAnt selects a measurement when its label is clicked,
+   * and the probe's own mark is only a few pixels wide. Cornerstone's dispatcher then selects it, so
+   * Delete, the Delete button and the right-click menu reach probes like other measurements.
+   */
+  isPointNearTool(element: HTMLDivElement, annotation: Parameters<ProbeTool['isPointNearTool']>[1], canvasCoords: Types.Point2, proximity: number): boolean {
+    if (super.isPointNearTool(element, annotation, canvasCoords, proximity)) return true
+    return pointInLabel(element, annotation.annotationUID, canvasCoords)
+  }
+
   _calculateCachedStats(annotation: ProbeAnnotation, _renderingEngine: unknown, enabledElement: { viewport: Types.IStackViewport }) {
     const { viewport } = enabledElement
     const { data } = annotation
@@ -56,4 +66,18 @@ export class StackProbeTool extends ProbeTool {
     annotation.invalidated = false
     return data.cachedStats
   }
+}
+
+/** Is the canvas point inside this annotation's drawn label (the SVG text group)? */
+export function pointInLabel(element: HTMLElement, annotationUID: string | undefined, canvasCoords: Types.Point2): boolean {
+  if (!annotationUID) return false
+  const el = element.querySelector(`.svg-layer g[data-annotation-uid="${CSS.escape(annotationUID)}"]`)
+  const text = el?.querySelector('text') ? el : null
+  if (!text) return false
+  const box = text.getBoundingClientRect()
+  const origin = element.getBoundingClientRect()
+  const x = canvasCoords[0] + origin.left
+  const y = canvasCoords[1] + origin.top
+  const pad = 2
+  return x >= box.left - pad && x <= box.right + pad && y >= box.top - pad && y <= box.bottom + pad
 }
