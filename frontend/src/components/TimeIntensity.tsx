@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { MASK } from '../annotationsDisplay'
 import { TIC_ERROR, type TicPoint, type TicRow, fmtPct, fmtTm, fmtVal, ticChart } from '../timeIntensity'
 import { holdViewerKeys } from './PopupMenu'
+import { MessageDialog, useDialogKeys } from './MessageDialog'
 
 /**
  * RadiAnt Generate time-intensity curve (Ctrl+Shift+E): the error message, the "Time-Intensity Curve
@@ -10,45 +11,9 @@ import { holdViewerKeys } from './PopupMenu'
  * Telerad shows the same pages (curve, then each image with its ellipse) in a floating window.
  */
 
-/** Esc / Enter for a dialog wherever the focus is (a disabled button drops it to the page). */
-function useDialogKeys(onEscape: () => void, onEnter: () => void) {
-  const ref = useRef({ onEscape, onEnter })
-  ref.current = { onEscape, onEnter }
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ref.current.onEscape() }
-      else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); e.stopPropagation(); ref.current.onEnter() }
-    }
-    window.addEventListener('keydown', on, true)
-    return () => window.removeEventListener('keydown', on, true)
-  }, [])
-}
-
 /** RadiAnt's error box (title, text and Close as RadiAnt). */
 export function TicErrorDialog({ onClose }: { onClose: () => void }) {
-  const closeRef = useRef<HTMLButtonElement | null>(null)
-  useEffect(() => { closeRef.current?.focus() }, [])
-  useDialogKeys(onClose, onClose)
-  return createPortal(
-    <div className="tic-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div
-        className="tic-dialog tic-error"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="tic-error-title"
-      >
-        <div className="tic-dialog-title">TeleRad</div>
-        <div className="tic-dialog-body">
-          <strong id="tic-error-title">Error</strong>
-          <p>{TIC_ERROR}</p>
-        </div>
-        <div className="tic-dialog-buttons">
-          <button ref={closeRef} type="button" className="btn btn-small" onClick={onClose}>Close</button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  )
+  return <MessageDialog heading="Error" text={TIC_ERROR} onClose={onClose} />
 }
 
 /** "Time-Intensity Curve Tool": pick the series (all selected; click = only this one, Ctrl+click = toggle). */
