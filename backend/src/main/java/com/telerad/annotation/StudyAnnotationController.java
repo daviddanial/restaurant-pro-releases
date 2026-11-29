@@ -1,6 +1,7 @@
 package com.telerad.annotation;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -25,7 +26,14 @@ public class StudyAnnotationController {
     public StudyAnnotationService.MeasurementDto saveMeasurement(@PathVariable UUID studyId,
                                                                  @PathVariable UUID measurementId,
                                                                  @RequestBody StudyAnnotationService.MeasurementRequest request) {
-        return service.upsertMeasurement(studyId, measurementId, request);
+        try {
+            return service.upsertMeasurement(studyId, measurementId, request);
+        } catch (DataIntegrityViolationException e) {
+            // Two saves of the same new measurement at the same moment (two panes showing the same series):
+            // both found no row and both inserted; the loser hit the primary key. The row exists now, so the
+            // retry is an update instead of an HTTP 500.
+            return service.upsertMeasurement(studyId, measurementId, request);
+        }
     }
 
     @DeleteMapping("/measurements/{measurementId}")
