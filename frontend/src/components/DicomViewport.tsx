@@ -1,3 +1,4 @@
+import { setFlips } from '../cornerstone/flips'
 import type { TicSource } from '../timeIntensity'
 import { useAnnotationsDisplay } from '../annotationsDisplay'
 import {
@@ -1336,16 +1337,20 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     }
   }, [])
 
+
   const applyPresentation = useCallback((viewport: Types.IStackViewport, rotation: number, flipH: boolean, flipV: boolean) => {
     // Flipped both ways is a 180° rotation; show it that way, as RadiAnt does ("R: 180°").
     let r = rotation
     if (flipH && flipV) { r += 180; flipH = false; flipV = false }
     r = ((r % 360) + 360) % 360
-    viewport.setViewPresentation({ rotation: r, flipHorizontal: flipH, flipVertical: flipV })
+    setFlips(viewport, flipH, flipV)
+    viewport.setViewPresentation({ rotation: r })
     viewport.render()
-    setRotation(r)
-    setFlipped(flipH)
-    setFlippedV(flipV)
+    // Show what the viewport really has, not what was asked for.
+    const p = viewport.getViewPresentation({ rotation: true, flipHorizontal: true, flipVertical: true })
+    setRotation(((Math.round(p.rotation ?? r) % 360) + 360) % 360)
+    setFlipped(Boolean(p.flipHorizontal))
+    setFlippedV(Boolean(p.flipVertical))
   }, [])
 
   /** Positive = clockwise (Ctrl+] in RadiAnt), negative = counter-clockwise (Ctrl+[). */
@@ -1375,7 +1380,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     if (!viewport) return
     viewport.resetCamera()
     viewport.resetProperties()
-    viewport.setViewPresentation({ rotation: 0, flipHorizontal: false, flipVertical: false })
+    setFlips(viewport, false, false)
+    viewport.setViewPresentation({ rotation: 0 })
+    viewport.resetCamera() // fit again after un-flipping
     viewport.render()
     setInvert(false)
     setRotation(0)
