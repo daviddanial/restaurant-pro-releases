@@ -243,3 +243,14 @@ floating window (Im: k/n, ↑/↓ / wheel, Esc closes). Browser, P04 Art + NC im
 real keys Ctrl+Shift+E, Enter, ↓, Esc. Not built (spec extras, not RadiAnt): across-slices / across-phases tables, Copy
 table, Insert in report, adrenal washout. Unverified: how RadiAnt picks among several ellipses on one image (Telerad:
 selected first, else the first drawn).
+
+## Bug 01 — Flip horizontal could not be undone (fixed), 2026-11-29
+
+RadiAnt 2026.1 (P04 NC): Flip horizontal mirrors the image ("F: H", R/L letters swap); again → original. (R is not a reset
+key in RadiAnt; Telerad's R "Reset view" is a Telerad extra and must un-mirror.)
+
+Telerad before: 2nd Flip cleared "F: H" but the image **stayed mirrored**; Reset / Clear transformations the same. Cause:
+Cornerstone 5.6 `flip({ flipHorizontal: false })` (and `setViewPresentation({ flipHorizontal: false })`) is ignored.
+Fix: `cornerstone/flips.ts` toggles only when the wanted state differs; the HUD reads the real state back.
+Browser (sag radial): flip / flip back / flip + R / V+H = "R: 180°" + Ctrl+Shift+\ / menu twice → all correct.
+The card's "orientation letters swap" does not apply: Telerad's HUD has no orientation letters yet.
