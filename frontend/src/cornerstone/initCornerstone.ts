@@ -42,7 +42,10 @@ let volumeLoaderRegistered = false
 export function ensureCornerstoneInit(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
-      csInit()
+      // One WebGL context per rendering engine (Cornerstone's default is 7). Every pane has its own engine
+      // with a single viewport, so 7 only used up the browser's ~16-context budget: in a 2×2 Chrome dropped
+      // the oldest contexts and panes went black ("WebGL context lost"). Cornerstone itself uses 1 on mobile.
+      csInit({ rendering: { webGlContextCount: 1 } } as Parameters<typeof csInit>[0])
       csToolsInit()
 
       // Registers wadouri/wadors loaders + metadata providers (PixelSpacing, VOI, etc.).
