@@ -1,3 +1,4 @@
+import { DEFAULT_3D_PRESET, RADIANT_3D_PRESETS, find3DPreset, presetOverlay, toViewportPreset } from '../vrPresets'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Enums,
@@ -51,7 +52,6 @@ const PLANE_COLORS: Record<string, string> = {
 }
 
 const DEFAULT_SLAB_MM = 10
-const VR_PRESETS = ['CT-Bone', 'CT-Soft-Tissue', 'CT-Lung'] as const
 const SLAB_OPTIONS_MM = [5, 10, 20] as const
 
 /**
@@ -156,7 +156,7 @@ export function MprViewer({
   const [wlLabel, setWlLabel] = useState<string | null>(null)
   const [fourthMode, setFourthMode] = useState<FourthMode>('mip')
   const [slabMm, setSlabMm] = useState(DEFAULT_SLAB_MM)
-  const [vrPreset, setVrPreset] = useState<string>('CT-Bone')
+  const [vrPreset, setVrPreset] = useState<string>(DEFAULT_3D_PRESET)
 
   fourthModeRef.current = fourthMode
   slabMmRef.current = slabMm
@@ -167,7 +167,8 @@ export function MprViewer({
   )
   const imageKey = imageIds.join('|')
   const presets = presetsForModality(modality)
-  const showVrPresets = (modality || '').toUpperCase() === 'CT' || fourthMode === 'vr'
+  // RadiAnt shows the same nine 3D presets for CT and MR.
+  const showVrPresets = fourthMode === 'vr'
 
   const planeIds = useMemo(
     () => [viewportIds.axial, viewportIds.sagittal, viewportIds.coronal],
@@ -350,22 +351,26 @@ export function MprViewer({
       engine.disableElement(viewportIds.fourth)
     } catch { /* ignore */ }
 
-    if (mode === 'mip') {
+    // RadiAnt's "MIP B/W" / "MIP B/W Inverse" 3D presets: a front projection through the whole body
+    // (Cornerstone's free-rotating 3D view does not render MIP), window 350/700, inverse dark on white.
+    const p3Mip = mode === 'vr' && find3DPreset(preset).kind === 'MIP' ? find3DPreset(preset) : null
+    if (mode === 'mip' || p3Mip) {
       engine.enableElement({
         viewportId: viewportIds.fourth,
         type: Enums.ViewportType.ORTHOGRAPHIC,
         element: fourthEl,
         defaultOptions: {
-          orientation: Enums.OrientationAxis.AXIAL,
-          background: [0.05, 0.07, 0.1] as Types.Point3,
+          orientation: p3Mip ? Enums.OrientationAxis.CORONAL : Enums.OrientationAxis.AXIAL,
+          background: (p3Mip ? (p3Mip.inverse ? [1, 1, 1] : [0, 0, 0]) : [0.05, 0.07, 0.1]) as Types.Point3,
         },
       })
+      const thickness = p3Mip ? 10000 : slab
       await setVolumesForViewports(
         engine,
         [{
           volumeId,
           blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND,
-          slabThickness: slab,
+          slabThickness: thickness,
         }],
         [viewportIds.fourth],
       )
@@ -374,8 +379,11 @@ export function MprViewer({
         setSlabThickness?: (thickness: number, uids?: string[]) => void
       }
       vp.setBlendMode?.(Enums.BlendModes.MAXIMUM_INTENSITY_BLEND)
-      vp.setSlabThickness?.(slab)
+      vp.setSlabThickness?.(thickness)
       vp.resetCamera()
+      if (p3Mip) {
+        vp.setProperties({ voiRange: { lower: p3Mip.wl - p3Mip.ww / 2, upper: p3Mip.wl + p3Mip.ww / 2 }, invert: Boolean(p3Mip.inverse) })
+      }
       fourthTg?.addViewport(viewportIds.fourth, renderingEngineId)
       fourthTg?.setToolActive(StackScrollTool.toolName, {
         bindings: [{ mouseButton: ToolsEnums.MouseBindings.Wheel }],
@@ -392,19 +400,39 @@ export function MprViewer({
       try { fourthTg?.setToolDisabled(TrackballRotateTool.toolName) } catch { /* ignore */ }
       vp.render()
     } else {
+      // RadiAnt 3D presets: VR presets are colour/opacity curves around their window; the MIP presets
+      // project the brightest voxel (MIP B/W Inverse: dark on white).
+      const p3 = find3DPreset(preset)
       engine.enableElement({
         viewportId: viewportIds.fourth,
         type: Enums.ViewportType.VOLUME_3D,
         element: fourthEl,
         defaultOptions: {
-          background: [0.05, 0.07, 0.1] as Types.Point3,
+          // RadiAnt opens 3D from the front (anterior view, head up).
+          orientation: Enums.OrientationAxis.CORONAL,
+          background: (p3.inverse ? [1, 1, 1] : [0, 0, 0]) as Types.Point3,
         },
       })
       await setVolumesForViewports(engine, [{ volumeId }], [viewportIds.fourth])
-      const vp = engine.getViewport(viewportIds.fourth) as Types.IVolumeViewport
-      vp.setProperties({ preset })
+      const vp = engine.getViewport(viewportIds.fourth) as Types.IVolumeViewport & {
+        setBlendMode?: (mode: Enums.BlendModes, uids?: string[], immediate?: boolean) => void
+        setSlabThickness?: (thickness: number, uids?: string[]) => void
+      }
+      vp.setProperties({ preset: toViewportPreset(p3) as never })
+      vp.setBlendMode?.(Enums.BlendModes.COMPOSITE)
       vp.resetCamera()
       fourthTg?.addViewport(viewportIds.fourth, renderingEngineId)
+      // Look at the patient from the front (RadiAnt's first 3D view): the coronal default looks from behind
+      // (the CT table was in front in Skin B/W), so turn the camera round the focal point.
+      const cam = vp.getCamera()
+      if (cam.position && cam.focalPoint && cam.viewPlaneNormal) {
+        const f = cam.focalPoint
+        const pos = cam.position
+        vp.setCamera({
+          position: [2 * f[0] - pos[0], 2 * f[1] - pos[1], 2 * f[2] - pos[2]] as Types.Point3,
+          viewPlaneNormal: [-cam.viewPlaneNormal[0], -cam.viewPlaneNormal[1], -cam.viewPlaneNormal[2]] as Types.Point3,
+        })
+      }
       fourthTg?.setToolActive(TrackballRotateTool.toolName, {
         bindings: [{ mouseButton: ToolsEnums.MouseBindings.Primary }],
       })
@@ -526,7 +554,9 @@ export function MprViewer({
     setWlLabel(label)
   }
 
-  const fourthLabel = fourthMode === 'mip' ? `MIP ${slabMm} mm` : `VR · ${vrPreset}`
+  const fourthLabel = fourthMode === 'mip'
+    ? `MIP ${slabMm} mm`
+    : (() => { const p = find3DPreset(vrPreset); const o = presetOverlay(p); return `${o.label} · ${p.name} · ${o.window}` })()
 
   return (
     <div className="mpr-root">
@@ -566,18 +596,14 @@ export function MprViewer({
         )}
 
         {fourthMode === 'vr' && showVrPresets && (
-          <div className="mpr-presets" role="group" aria-label="VR presets">
-            {VR_PRESETS.map((name) => (
-              <button
-                key={name}
-                type="button"
-                className={vrPreset === name ? 'on' : undefined}
-                onClick={() => setVrPreset(name)}
-              >
-                {name.replace('CT-', '')}
-              </button>
-            ))}
-          </div>
+          <label className="mpr-slab">
+            3D presets
+            <select aria-label="3D presets" value={vrPreset} onChange={(e) => setVrPreset(e.target.value)}>
+              {RADIANT_3D_PRESETS.map((p) => (
+                <option key={p.name} value={p.name}>{p.name}</option>
+              ))}
+            </select>
+          </label>
         )}
 
         {presets.length > 0 && fourthMode === 'mip' && (
