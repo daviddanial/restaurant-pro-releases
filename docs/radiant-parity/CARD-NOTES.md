@@ -254,3 +254,15 @@ Cornerstone 5.6 `flip({ flipHorizontal: false })` (and `setViewPresentation({ fl
 Fix: `cornerstone/flips.ts` toggles only when the wanted state differs; the HUD reads the real state back.
 Browser (sag radial): flip / flip back / flip + R / V+H = "R: 180°" + Ctrl+Shift+\ / menu twice → all correct.
 The card's "orientation letters swap" does not apply: Telerad's HUD has no orientation letters yet.
+
+## Bug B — HU probe values could not be deleted (fixed), 2026-11-29
+
+RadiAnt 2026.1 has no HU probe (Telerad extra); reference = its other measurements: clicking a measurement's **label**
+selects it (outline turns red), Del deletes.
+
+Telerad before (real mouse, Vein image 101): a click exactly on the ~6 px probe mark selected it, but a click on its value
+label did nothing, so in practice probes "could not be selected" and Del / the Delete button / right-click did not reach
+them. Label drift was **not** reproduced: after flip and zoom each label stayed 54 px right of its mark; a mark without a
+label is a probe outside the image (no value), correct. Fix: `StackProbeTool.isPointNearTool` also counts the label box.
+After: click on label → selected (yellow), real Del → mark and label gone; right-click on label → menu → Delete selected;
+server rows removed. Not built (not RadiAnt): "Delete all HU points" entry (Ctrl+Del Delete all in current image exists).
