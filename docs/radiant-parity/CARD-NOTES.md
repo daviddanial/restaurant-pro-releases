@@ -369,3 +369,20 @@ Telerad: same rule (largest gap > 2 × median, along the slice normal), `sliceIn
 VR is MPR's 4th pane), once per opening. Browser: GAP2_5 → warning, Close → MPR stays; VR/MIP toggles → no repeat; GAP (one
 missing) and normal NC → none; reopen GAP2_5 → warning again. Not built (not RadiAnt): amber badge with min/median/max,
 "— irregular slice interval" suffix in the report.
+
+## Card 8.3 — The nine 3D presets with RadiAnt's window values (done, FR-VW-032), 2026-11-29
+
+RadiAnt 2026.1, 3D VR (F3) on P04 Liver_Art, toolbar "3D presets": Angio · Airways · Bones and skin 1 · Bones and skin 2 ·
+Bones and skin 3 · Bones B/W · Skin B/W · MIP B/W · MIP B/W Inverse (as the card). Opens with Angio, front view.
+Every preset's overlay matched the card: VR 287/332, −538/409, 79/1642, −50/1220, 275/2350, 800/1200, −50/1500;
+MIP 350/700 ×2 (label MIP; Inverse dark on white). Looks: beige/brown + red (Angio), see-through cyan (Airways),
+white-teal bone + faint skin (B&S1), green (B&S2), magenta/red with blue edges (B&S3), grey bone, grey skin surface,
+white MIP on black, black MIP on white.
+
+Telerad (MPR 4th pane, VR): the three Cornerstone buttons are replaced by a "3D presets" list with the nine names in
+RadiAnt order (CT and MR). VR presets are custom colour/opacity curves around each window (`vrPresets.ts`), Angio by
+default; the pane label reads e.g. `VR · Airways · WL: -538 WW: 409` / `MIP · MIP B/W · WL: 350 WW: 700`. Browser:
+all nine shown with the expected colours. Two fixes found while testing: the 3D view looked from behind (Skin B/W
+showed the CT table) → it now opens from the front; Cornerstone's free-rotating 3D view does not render MIP → the two
+MIP presets use a whole-body front MIP projection (window 350/700, Inverse inverted on white), not rotatable (RadiAnt's
+are). Colours are an approximation of RadiAnt's look, not identical.
