@@ -72,7 +72,6 @@ public class ExportService {
             boolean downloadReady
     ) {}
 
-    @Transactional
     /** Export reads the cloud copy; images kept only on the hospital server must be sent first. */
     static void requireCloudCopies(List<Instance> instances) {
         if (instances.stream().anyMatch(i -> i.getStorageKey() == null)) {
@@ -81,6 +80,9 @@ public class ExportService {
         }
     }
 
+    // Must run in a transaction: the export worker is started from an after-commit hook
+    // (registerSynchronization), which throws "Transaction synchronization is not active" without one.
+    @Transactional
     public ExportJobDto start(UUID studyId, StartRequest request) {
         if (request == null || request.scope() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "scope is required");

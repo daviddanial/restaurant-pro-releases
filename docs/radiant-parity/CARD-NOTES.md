@@ -266,3 +266,28 @@ them. Label drift was **not** reproduced: after flip and zoom each label stayed 
 label is a probe outside the image (no value), correct. Fix: `StackProbeTool.isPointNearTool` also counts the label box.
 After: click on label → selected (yellow), real Del → mark and label gone; right-click on label → menu → Delete selected;
 server rows removed. Not built (not RadiAnt): "Delete all HU points" entry (Ctrl+Del Delete all in current image exists).
+
+## Bug 02 — DICOM export always failed (HTTP 500); some measurement saves failed (fixed), 2026-11-29
+
+Not a RadiAnt feature: plain bugs. The card's patch (written against an older `studyAnnotations.ts`) was used as a guide;
+the changes were made by hand on current code.
+
+- Export: reproduced `POST /api/studies/<id>/export` → 500 "Unexpected error"; log
+  `IllegalStateException: Transaction synchronization is not active`. `@Transactional` sat on the static helper
+  `requireCloudCopies` instead of `start()`. Moved back. `ExportServiceTransactionTest` fails on the old code, passes now.
+  After: 202, job DONE 994/994, zip downloaded (994 entries); viewer Export → DICOM → "Download started".
+- Measurement saves: reproduced with 3 simultaneous first PUTs of one new measurement → 200, 500, 500 (duplicate key).
+  Server retries once as an update (`StudyAnnotationControllerTest`); browser runs saves/deletes of one measurement one
+  after another (`measurementSaveOrder.test.ts`). After: 5 simultaneous PUTs → all 200.
+- Backend suite 172/172, frontend 201/201.
+
+## Card "Back to the default window with one key (0 / 1)" — already done (W/L card, FR-VW-020), verified 2026-11-29
+
+RadiAnt check from the W/L card: Default window 0, Full dynamic 1; P04 image 72 Full dynamic `-3243 / 9899 [F]` in both.
+This card's outcomes, browser 2026-11-29:
+- CT (P04 Art im 1): 2 → `60/400 [CT Abdomen]`; 0 → `90/190 [D]` (header window, same as RadiAnt); 1 → `-3326/9733 [F]`;
+  0 → `[D]`; Numpad 0/1 the same; zoom 147 % and image 1/239 never change; 1 typed in a text field → no window change.
+- MR (MRI-PEDI BRAIN, 3-Plane Localizer): 0 → `1426/2853 [D]`; 1 → `2290.5/4582 [F]`.
+- Two header windows → the first (dicom-image-loader createImage uses `windowCenter[0]`); no header window → the loader
+  computes the window from the pixel range, so 0 and 1 match.
+Not built (not RadiAnt): "Settings → Keyboard: Default window key" option.

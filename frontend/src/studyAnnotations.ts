@@ -61,7 +61,23 @@ export function loadMeasurements(studyId: string): Promise<Map<string, SavedMeas
   return p
 }
 
-export async function saveMeasurement(studyId: string, id: string, body: {
+/**
+ * Requests for one measurement run one after another (Bug 02). Two panes showing the same series both
+ * save a new measurement; sent together, both found no row on the server and one failed (HTTP 500).
+ * A delete right after a save must also wait, or the save could land after it and bring it back.
+ */
+const measurementQueue = new Map<string, Promise<unknown>>()
+
+function inOrder<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const prev = measurementQueue.get(key) ?? Promise.resolve()
+  const next = prev.catch(() => undefined).then(run)
+  measurementQueue.set(key, next)
+  const done = () => { if (measurementQueue.get(key) === next) measurementQueue.delete(key) }
+  next.then(done, done)
+  return next
+}
+
+export function saveMeasurement(studyId: string, id: string, body: {
   seriesInstanceUid: string
   sopInstanceUid: string
   frameNumber: number
@@ -70,20 +86,24 @@ export async function saveMeasurement(studyId: string, id: string, body: {
   summary: string | null
   location: string
 }): Promise<SavedMeasurement> {
-  const saved = await api<SavedMeasurement>(`/api/studies/${studyId}/measurements/${id}`, {
-    method: 'PUT',
-    body: JSON.stringify(body),
+  return inOrder(`${studyId}/${id}`, async () => {
+    const saved = await api<SavedMeasurement>(`/api/studies/${studyId}/measurements/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    })
+    const cache = measurementCache.get(studyId)
+    if (cache) (await cache).set(saved.id, saved)
+    return saved
   })
-  const cache = measurementCache.get(studyId)
-  if (cache) (await cache).set(saved.id, saved)
-  return saved
 }
 
-export async function deleteMeasurement(studyId: string, id: string): Promise<void> {
-  // keepalive: a delete committed while the page unloads (Undo window closing) still completes.
-  await api(`/api/studies/${studyId}/measurements/${id}`, { method: 'DELETE', keepalive: true })
-  const cache = measurementCache.get(studyId)
-  if (cache) (await cache).delete(id)
+export function deleteMeasurement(studyId: string, id: string): Promise<void> {
+  return inOrder(`${studyId}/${id}`, async () => {
+    // keepalive: a delete committed while the page unloads (Undo window closing) still completes.
+    await api(`/api/studies/${studyId}/measurements/${id}`, { method: 'DELETE', keepalive: true })
+    const cache = measurementCache.get(studyId)
+    if (cache) (await cache).delete(id)
+  })
 }
 
 /**
