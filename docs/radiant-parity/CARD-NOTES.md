@@ -348,3 +348,24 @@ hides app bar, patient strip, toolbar, rail and panel headers; Shift+Alt+Enter r
 full screen on Esc, so Telerad also leaves distraction free then. Not remembered across reloads (as RadiAnt).
 Real Shift+Alt+Enter (and so real full screen) not tested: TeleRad tab not in front.
 Not built here: Open multiple series (F4), Split series (Ctrl+F5) — need a panel showing part of a series.
+
+## Card 8.1 — Irregular slice interval warning (done, FR-VW-028), 2026-11-29
+
+RadiAnt 2026.1, test series built from P04 Liver_NC (2.0 mm) with new series/SOP UIDs (scratchpad, uploaded to P04 as
+"Liver_NC GAP TEST" and "Liver_NC GAP2_5 TEST"). 3D MPR (F2):
+
+| Largest gap | ×median | RadiAnt |
+|---|---|---|
+| 3.0 mm (one slice moved 1 mm: gaps 3 + 1) | 1.5 | no warning |
+| 4.0 mm (one slice missing) | 2 | no warning |
+| 5.0 mm | 2.5 | **Warning** |
+| 6.0 mm (2 missing) / 12.0 mm (5 missing) | 3 / 6 | **Warning** |
+
+Dialog: title "RadiAnt DICOM Viewer", heading **Warning**, "The slice interval is not regular. The distortion in
+presentation and measurements may be present.", [Close]; shown over the opened 3D MPR window, every time it is opened;
+**3D VR (F3) shows the same warning**. After Close: **no badge** in the panes.
+
+Telerad: same rule (largest gap > 2 × median, along the slice normal), `sliceInterval.ts`; warning when MPR opens (our
+VR is MPR's 4th pane), once per opening. Browser: GAP2_5 → warning, Close → MPR stays; VR/MIP toggles → no repeat; GAP (one
+missing) and normal NC → none; reopen GAP2_5 → warning again. Not built (not RadiAnt): amber badge with min/median/max,
+"— irregular slice interval" suffix in the report.
