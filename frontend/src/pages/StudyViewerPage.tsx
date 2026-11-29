@@ -29,6 +29,8 @@ import { DicomTagsWindow } from '../components/DicomTagsWindow'
 import { TicCurveWindow, TicErrorDialog, TicPickerDialog } from '../components/TimeIntensity'
 import { type TicPoint, type TicRow, pointFromHeader, ticRows } from '../timeIntensity'
 import { loadDataSet } from '../cornerstone/dicomDataSet'
+import { SLICE_INTERVAL_WARNING, isSliceIntervalIrregular } from '../sliceInterval'
+import { MessageDialog } from '../components/MessageDialog'
 import {
   IconAnnotations,
   IconFullscreen,
@@ -202,6 +204,9 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const priorViewport = useRef<DicomViewportHandle>(null)
   const display = useAnnotationsDisplay()
   const [tagsTarget, setTagsTarget] = useState<DicomTagsTarget | null>(null)
+  const [sliceWarning, setSliceWarning] = useState(false)
+  /** Series MPR was last opened on (warn once per opening; StrictMode runs effects twice). */
+  const sliceWarnedRef = useRef<string | null>(null)
   const [tic, setTic] = useState<{ stage: 'error' } | { stage: 'pick'; points: TicPoint[] } | { stage: 'curve'; rows: TicRow[] } | null>(null)
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null)
   /** Images that arrived after the study was opened (KB note 15 §6). */
@@ -360,6 +365,17 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const activeSlot = slots.find((s) => s.id === activeSlotId) ?? slots[0]
   const activeSeriesIdx = activeSlot?.seriesIdx ?? 0
   const mprSeries = detail?.series?.[mprSeriesIdx]
+
+  // RadiAnt: opening 3D MPR (and 3D VR, our MPR's 4th pane) on a series whose largest slice gap is more
+  // than twice the usual one shows "The slice interval is not regular…" once; no badge afterwards.
+  useEffect(() => {
+    if (!mprMode || !mprSeries) { sliceWarnedRef.current = null; return }
+    const key = mprSeries.seriesInstanceUid
+    if (sliceWarnedRef.current === key) return
+    sliceWarnedRef.current = key
+    if (isSliceIntervalIrregular(mprSeries.instances)) setSliceWarning(true)
+  }, [mprMode, mprSeries])
+
   const mprEligible = Boolean(
     detail && pickDefaultMprSeriesIdx(detail.series, detail.study.modality) >= 0,
   )
@@ -951,6 +967,9 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
           </div>
           {helpOpen && <ShortcutSheet onClose={() => setHelpOpen(false)} />}
         </div>
+        {sliceWarning && (
+          <MessageDialog heading="Warning" text={SLICE_INTERVAL_WARNING} onClose={() => setSliceWarning(false)} />
+        )}
         {tic?.stage === 'error' && <TicErrorDialog onClose={() => setTic(null)} />}
         {tic?.stage === 'pick' && (
           <TicPickerDialog
