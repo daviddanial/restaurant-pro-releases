@@ -43,6 +43,12 @@ export type ShortcutId =
   | 'measure.fontSmaller'
   | 'measure.fontLarger'
   | 'measure.timeIntensity'
+  // Split screen ▾ (panels)
+  | 'panel.close'
+  | 'panel.closeAll'
+  | 'view.seriesBar'
+  | 'view.toolbar'
+  | 'view.distractionFree'
   // images and series
   | 'nav.prevImage'
   | 'nav.nextImage'
@@ -198,6 +204,8 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
   { id: 'view.keyImage', label: 'Mark key image', combos: [k('KeyK')], group: 'Image', telerad: true },
 
   { id: 'measure.timeIntensity', label: 'Generate time-intensity curve', combos: [k('KeyE', ctrlShift)], group: 'Edit measurements' },
+  { id: 'panel.close', label: 'Close active panel', combos: [k('F4', ctrl)], group: 'Images and series' },
+  { id: 'panel.closeAll', label: 'Close all panels', combos: [k('F4', { shift: true })], group: 'Images and series' },
   { id: 'annot.toggle', label: 'Annotations', combos: [k('F12')], group: 'Annotations' },
   { id: 'annot.hidePatient', label: 'Hide patient data', combos: [k('F12', { shift: true })], group: 'Annotations' },
   { id: 'annot.hideMeasurements', label: 'Hide measurements', combos: [k('F12', { alt: true })], group: 'Annotations' },
@@ -208,6 +216,10 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
   { id: 'file.export', label: 'Export images', combos: [k('KeyE', ctrl)], group: 'Print and help' },
   { id: 'file.print', label: 'Print', combos: [k('KeyP', ctrl)], group: 'Print and help' },
   { id: 'view.fullscreen', label: 'Full screen mode', combos: [k('KeyF')], group: 'Print and help' },
+  // Ctrl+Alt+F2 / F3 switch to a text console on Linux desktops before the browser sees them: use Split screen ▾.
+  { id: 'view.seriesBar', label: 'Series preview bar', combos: [k('F2', { ctrl: true, alt: true })], group: 'Print and help' },
+  { id: 'view.toolbar', label: 'Toolbar and statusbar', combos: [k('F3', { ctrl: true, alt: true })], group: 'Print and help' },
+  { id: 'view.distractionFree', label: 'Distraction free mode', combos: [k('Enter', { shift: true, alt: true })], group: 'Print and help' },
   { id: 'help.online', label: 'Online help', combos: [k('F1')], group: 'Print and help' },
   { id: 'help.shortcuts', label: 'Keyboard shortcuts', combos: [k('Slash', { shift: true })], group: 'Print and help', telerad: true },
 ]
@@ -234,7 +246,8 @@ export const BROWSE_MENU: readonly (ShortcutId | '-')[] = [
 export const PAGE_COMMANDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>([
   'file.worklist', 'file.export', 'view.fullscreen',
   'annot.toggle', 'annot.hidePatient', 'annot.hideMeasurements', 'annot.dicomTags',
-  'measure.timeIntensity',
+  'measure.timeIntensity', 'panel.close', 'panel.closeAll',
+  'view.seriesBar', 'view.toolbar', 'view.distractionFree',
 ])
 
 /** RadiAnt Annotations ▾ (Cross reference lines and Hide DICOM overlay come with their own cards). */

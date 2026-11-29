@@ -27,8 +27,10 @@ import { ANNOTATIONS_MENU, PAGE_COMMANDS, findShortcut, getShortcut, shortcutTex
 import { MASK, toggleAnnotationsDisplay, useAnnotationsDisplay } from '../annotationsDisplay'
 import { DicomTagsWindow } from '../components/DicomTagsWindow'
 import { TicCurveWindow, TicErrorDialog, TicPickerDialog } from '../components/TimeIntensity'
-import { type TicPoint, type TicRow, pointFromHeader, ticRows } from '../timeIntensity'
-import { loadDataSet } from '../cornerstone/dicomDataSet'
+import { type TicPoint, type TicRow, acquisitionDateTime, dicomDateTime, formatTicTime, headerText, pointFromHeader, ticRows } from '../timeIntensity'
+import { getCachedDataSet, loadDataSet } from '../cornerstone/dicomDataSet'
+import { buildWadoUriImageId } from '../cornerstone/initCornerstone'
+import { state as toolsState } from '@cornerstonejs/tools'
 import { SLICE_INTERVAL_WARNING, isSliceIntervalIrregular } from '../sliceInterval'
 import { MessageDialog } from '../components/MessageDialog'
 import {
@@ -68,7 +70,11 @@ import {
   LAYOUT_OPTIONS,
   buildSlots,
   clampActiveId,
+  addSlot,
+  closeSlot,
   layoutClassName,
+  layoutForCount,
+  panelHeaderText,
   type LayoutMode,
   type ViewportSlot,
 } from '../viewportLayout'
@@ -78,10 +84,19 @@ type SeriesRailProps = {
   studyUid: string
   series: SeriesDto[]
   activeIdx: number | null
-  onSelect: (idx: number) => void
+  /** newPanel: Ctrl+click (RadiAnt) opens the series in a new panel. */
+  onSelect: (idx: number, newPanel?: boolean) => void
+  /** Thumbnails can be dragged onto a panel (current study, normal layout). */
+  draggable?: boolean
+  /** RadiAnt thumbnail tooltip; built when the pointer enters a thumbnail. */
+  tooltip?: (s: SeriesDto) => Promise<string>
 }
 
-function SeriesRail({ studyUid, series, activeIdx, onSelect }: SeriesRailProps) {
+/** Drag data type for a series index dragged from the rail. */
+const SERIES_DRAG_TYPE = 'application/x-telerad-series'
+
+function SeriesRail({ studyUid, series, activeIdx, onSelect, draggable = false, tooltip }: SeriesRailProps) {
+  const [tips, setTips] = useState<Record<string, string>>({})
   if (series.length === 0) {
     return <div className="muted">No series metadata yet.</div>
   }
@@ -95,7 +110,17 @@ function SeriesRail({ studyUid, series, activeIdx, onSelect }: SeriesRailProps) 
             key={s.id}
             type="button"
             className={`series-item ${idx === activeIdx ? 'active' : ''}`}
-            onClick={() => onSelect(idx)}
+            title={tips[s.id]}
+            draggable={draggable}
+            onDragStart={(e) => {
+              e.dataTransfer.setData(SERIES_DRAG_TYPE, String(idx))
+              e.dataTransfer.effectAllowed = 'copy'
+            }}
+            onMouseEnter={() => {
+              if (!tooltip || tips[s.id] !== undefined) return
+              void tooltip(s).then((t) => setTips((prev) => ({ ...prev, [s.id]: t })))
+            }}
+            onClick={(e) => onSelect(idx, e.ctrlKey || e.metaKey)}
           >
             {firstInstance ? (
               <SeriesThumbnail
@@ -205,6 +230,16 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const display = useAnnotationsDisplay()
   const [tagsTarget, setTagsTarget] = useState<DicomTagsTarget | null>(null)
   const [sliceWarning, setSliceWarning] = useState(false)
+  /** RadiAnt panel ☐ / double-click: the one panel shown full size (others stay loaded, hidden). */
+  const [maximizedId, setMaximizedId] = useState<string | null>(null)
+  /** Shift+F4 Close all panels: the image area is empty until a series is clicked. */
+  const [allClosed, setAllClosed] = useState(false)
+  /** Panel header date/time, per panel and series: the image shown when the series opened (RadiAnt). */
+  const [paneTimes, setPaneTimes] = useState<Record<string, string>>({})
+  /** RadiAnt view toggles (Split screen ▾); like RadiAnt, not remembered across reloads. */
+  const [showRail, setShowRail] = useState(true)
+  const [showToolbar, setShowToolbar] = useState(true)
+  const [distractionFree, setDistractionFree] = useState(false)
   /** Series MPR was last opened on (warn once per opening; StrictMode runs effects twice). */
   const sliceWarnedRef = useRef<string | null>(null)
   const [tic, setTic] = useState<{ stage: 'error' } | { stage: 'pick'; points: TicPoint[] } | { stage: 'curve'; rows: TicRow[] } | null>(null)
@@ -346,6 +381,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
   const applyLayout = useCallback((next: LayoutMode) => {
     if (!detail || mprMode) return
+    setMaximizedId(null)
+    setAllClosed(false)
     setLayout(next)
     setSlots((prev) => {
       const built = buildSlots(next, detail.series.length, prev)
@@ -432,7 +469,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     setActiveSlotId(targetId)
   }, [detail, mprMode, comparing, slots, activeSlot])
 
-  const onSeriesSelect = useCallback((seriesIdx: number) => {
+  const onSeriesSelect = useCallback((seriesIdx: number, newPanel = false) => {
     if (mprMode) {
       if (!detail || !seriesSupportsMpr(detail.series[seriesIdx], detail.study.modality)) return
       setMprSeriesIdx(seriesIdx)
@@ -444,11 +481,97 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       setActiveSlotId(leftId)
       return
     }
+    if (newPanel && !allClosed && !mprMode && !comparing) {
+      // RadiAnt Ctrl+click: the series opens in a new panel (1×1 → 1×2 → 3 → 2×2 → 3 + 2 → 3×2).
+      const grown = addSlot(slots, seriesIdx)
+      if (grown) {
+        setMaximizedId(null)
+        setLayout(layoutForCount(grown.slots.length))
+        setSlots(grown.slots)
+        setActiveSlotId(grown.activeId)
+        return
+      }
+      // All panels in use: the active panel shows it, like a plain click.
+    }
+    if (allClosed) {
+      // After Close all panels a rail click shows that series in a single panel (RadiAnt).
+      setAllClosed(false)
+      setLayout('1x1')
+      setSlots([{ id: 'slot-0', seriesIdx, instanceIdx: 0 }])
+      setActiveSlotId('slot-0')
+      return
+    }
     const targetId = activeSlot?.id ?? slots[0]?.id
     if (!targetId) return
     setSlotSeries(targetId, seriesIdx)
     setActiveSlotId(targetId)
-  }, [mprMode, detail, comparing, activeSlot?.id, slots, setSlotSeries])
+  }, [mprMode, detail, comparing, activeSlot?.id, slots, setSlotSeries, allClosed])
+
+  // ---------------------------------------------------------------- panels (RadiAnt ☐ / × / Ctrl+F4 / Shift+F4)
+  /** Rail drag (RadiAnt): the dropped series replaces the panel's series and the panel becomes active. */
+  const dropSeries = useCallback((slotId: string, seriesIdx: number) => {
+    if (!detail || seriesIdx < 0 || seriesIdx >= detail.series.length) return
+    setSlotSeries(slotId, seriesIdx)
+    setActiveSlotId(slotId)
+  }, [detail, setSlotSeries])
+
+  /** RadiAnt thumbnail tooltip: patient, study, series, series date/time, then how to open in a new panel. */
+  const seriesTooltip = useCallback(async (s: SeriesDto): Promise<string> => {
+    const first = s.instances[0]
+    let when = ''
+    if (first && detail) {
+      const ds = await loadDataSet(buildWadoUriImageId(detail.study.studyInstanceUid, s.seriesInstanceUid, first.sopInstanceUid)).catch(() => null)
+      if (ds) when = formatTicTime(dicomDateTime(headerText(ds, '00080021'), headerText(ds, '00080031')) ?? acquisitionDateTime(ds))
+    }
+    const name = display.hidePatient ? MASK : (detail?.study.patientName ?? '').replace(/\^+/g, ' ').trim()
+    return [name, detail?.study.studyDescription ?? '', s.seriesDescription ?? '', when, '',
+      'Hold down Ctrl key and click image to open series in new panel.'].join('\n')
+  }, [detail, display.hidePatient])
+  const panelsEditable = !comparing && !mprMode
+  const linuxConsoleKeys = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)
+    ? 'On Linux Ctrl+Alt+F2 / F3 switch the console; use this menu' : undefined
+  const closeAllPanels = useCallback(() => {
+    if (!panelsEditable) return
+    setMaximizedId(null)
+    setAllClosed(true)
+  }, [panelsEditable])
+  const closePanel = useCallback((id: string) => {
+    if (!panelsEditable || allClosed) return
+    if (slots.length <= 1) { closeAllPanels(); return }
+    const next = closeSlot(slots, id, activeSlotId)
+    setMaximizedId(null)
+    setLayout(layoutForCount(next.slots.length))
+    setSlots(next.slots)
+    setActiveSlotId(next.activeId)
+  }, [panelsEditable, allClosed, slots, activeSlotId, closeAllPanels])
+  const toggleMaximize = useCallback((id: string) => {
+    if (!panelsEditable || slots.length < 2) return
+    setMaximizedId((cur) => (cur === id ? null : id))
+    setActiveSlotId(id)
+  }, [panelsEditable, slots.length])
+  useEffect(() => { if (!panelsEditable) setMaximizedId(null) }, [panelsEditable])
+  useEffect(() => {
+    if (maximizedId && !slots.some((s) => s.id === maximizedId)) setMaximizedId(null)
+  }, [maximizedId, slots])
+
+  // Header date/time: read once from the image the panel shows (already loaded, never downloaded again).
+  const paneTimeKey = (slot: ViewportSlot) => `${slot.id}|${detail?.series[slot.seriesIdx]?.seriesInstanceUid ?? ''}`
+  useEffect(() => {
+    if (!detail || !panelsEditable || allClosed) return
+    const missing = () => slots.filter((sl) => paneTimes[paneTimeKey(sl)] === undefined)
+    if (!missing().length) return
+    const timer = window.setInterval(() => {
+      const found: Record<string, string> = {}
+      for (const sl of missing()) {
+        const imageId = viewportRefs.current[sl.id]?.dicomTagsTarget()?.imageId
+        const ds = imageId ? getCachedDataSet(imageId) : null
+        if (ds) found[paneTimeKey(sl)] = formatTicTime(acquisitionDateTime(ds))
+      }
+      if (Object.keys(found).length) setPaneTimes((prev) => ({ ...prev, ...found }))
+    }, 600)
+    return () => window.clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail, slots, paneTimes, panelsEditable, allClosed])
 
   /** ←/→/Home/End in a pane (RadiAnt): previous/next/first/last series, stopping at the ends. */
   const priorPosRef = useRef(new Map<number, number>())
@@ -612,6 +735,30 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     else void document.documentElement.requestFullscreen?.().catch(() => {})
   }, [])
 
+  // Distraction free mode (Shift+Alt+Enter): only the images with their overlay text, full screen.
+  // RadiAnt leaves it only with Shift+Alt+Enter; a browser also leaves full screen on Esc, and then
+  // everything comes back (the toolbar must never stay hidden in a normal window).
+  const distractionFreeRef = useRef(distractionFree)
+  distractionFreeRef.current = distractionFree
+  const toggleDistractionFree = useCallback(() => {
+    if (distractionFreeRef.current) {
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+      setDistractionFree(false)
+    } else {
+      if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => {})
+      setDistractionFree(true)
+    }
+  }, [])
+  useEffect(() => {
+    const on = () => { if (!document.fullscreenElement && distractionFreeRef.current) setDistractionFree(false) }
+    document.addEventListener('fullscreenchange', on)
+    return () => document.removeEventListener('fullscreenchange', on)
+  }, [])
+  useEffect(() => {
+    document.body.classList.toggle('telerad-distraction-free', distractionFree)
+    return () => document.body.classList.remove('telerad-distraction-free')
+  }, [distractionFree])
+
   // RadiAnt Annotations ▾: F12, Shift+F12, Alt+F12 for every pane; Ctrl+Alt+T for the active pane's image.
   const showDicomTags = useCallback(() => {
     if (mprMode) return
@@ -659,7 +806,9 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     else if (id === 'annot.hideMeasurements') toggleAnnotationsDisplay('hideMeasurements')
     else if (id === 'annot.dicomTags') showDicomTags()
     else if (id === 'measure.timeIntensity') void startTimeIntensity()
-  }, [showDicomTags, startTimeIntensity])
+    else if (id === 'panel.close') closePanel(activeSlotId)
+    else if (id === 'panel.closeAll') closeAllPanels()
+  }, [showDicomTags, startTimeIntensity, closePanel, closeAllPanels, activeSlotId])
   const runAnnotationCommandRef = useRef(runAnnotationCommand)
   runAnnotationCommandRef.current = runAnnotationCommand
   const annotationsMenu = (): MenuEntry[] => ANNOTATIONS_MENU.map((id): MenuEntry => {
@@ -691,11 +840,14 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       if (sc.id === 'file.worklist') navigate('/worklist')
       else if (sc.id === 'file.export') setExportSignal((n) => n + 1)
       else if (sc.id === 'view.fullscreen') toggleFullscreen()
+      else if (sc.id === 'view.seriesBar') setShowRail((v) => !v)
+      else if (sc.id === 'view.toolbar') setShowToolbar((v) => !v)
+      else if (sc.id === 'view.distractionFree') toggleDistractionFree()
       else runAnnotationCommandRef.current(sc.id)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [navigate, shareMode, toggleFullscreen])
+  }, [navigate, shareMode, toggleFullscreen, toggleDistractionFree])
 
   if (!detail) {
     return (
@@ -747,7 +899,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
   return (
     <ViewerToolsSlotContext.Provider value={toolsSlot}>
-      <div className="viewer-shell">
+      <div className={`viewer-shell${showRail ? '' : ' hide-rail'}${showToolbar ? '' : ' hide-toolbar'}${distractionFree ? ' distraction-free' : ''}`}>
         <MeasurementUndoToast />
         {newImages > 0 && (
           <div className="new-images-notice" role="status">
@@ -895,7 +1047,14 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                   onSelect: () => { if (!comparing) applyLayout(opt.id) },
                 })),
                 { kind: 'separator' },
+                { kind: 'item', id: 'panel-close', label: 'Close active panel', shortcut: shortcutText('panel.close'), disabled: !panelsEditable || allClosed, onSelect: () => closePanel(activeSlotId) },
+                { kind: 'item', id: 'panel-close-all', label: 'Close all panels', shortcut: shortcutText('panel.closeAll'), disabled: !panelsEditable || allClosed, onSelect: closeAllPanels },
+                { kind: 'separator' },
+                { kind: 'item', id: 'series-bar', label: 'Series preview bar', shortcut: shortcutText('view.seriesBar'), checked: showRail, title: linuxConsoleKeys, onSelect: () => setShowRail((v) => !v) },
+                { kind: 'item', id: 'toolbar', label: 'Toolbar and statusbar', shortcut: shortcutText('view.toolbar'), checked: showToolbar, title: linuxConsoleKeys, onSelect: () => setShowToolbar((v) => !v) },
+                { kind: 'separator' },
                 { kind: 'item', id: 'fullscreen', label: 'Full screen mode', shortcut: shortcutText('view.fullscreen'), checked: isFullscreen, onSelect: toggleFullscreen },
+                { kind: 'item', id: 'distraction-free', label: 'Distraction free mode', shortcut: shortcutText('view.distractionFree'), checked: distractionFree, onSelect: toggleDistractionFree },
               ]}
               menuLabel="Split screen"
             />
@@ -985,6 +1144,12 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
         )}
 
         <div className="viewer-layout">
+          {!showToolbar && !distractionFree && (
+            // Ctrl+Alt+F3 never reaches a browser on Linux: pointing at the top edge offers the toolbar back.
+            <div className="toolbar-reveal">
+              <button type="button" className="btn btn-small" onClick={() => setShowToolbar(true)}>Show toolbar</button>
+            </div>
+          )}
           <aside className="viewer-series" aria-label="Series">
             {!shareMode && keyImages.length > 0 && (
               <>
@@ -1021,6 +1186,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               series={detail.series}
               activeIdx={mprMode ? mprSeriesIdx : comparing ? compareSeriesIdx : activeSeriesIdx}
               onSelect={onSeriesSelect}
+              draggable={panelsEditable}
+              tooltip={seriesTooltip}
             />
             {comparing && priorDetail && priorStudy && (
               <>
@@ -1123,23 +1290,31 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 )}
               </ViewportPane>
             </div>
+          ) : allClosed ? (
+            // Shift+F4: nothing open; a click on a series in the rail opens it (RadiAnt shows a black area).
+            <div className="viewer-panes viewer-panes-empty" aria-label="No panel open" />
           ) : (
-            <div className={`viewer-panes ${layoutClassName(effectiveLayout)}`}>
-              {slots.map((slot, i) => {
+            <div className={`viewer-panes ${layoutClassName(maximizedId ? '1x1' : effectiveLayout)}`}>
+              {slots.map((slot) => {
                 const series = detail.series[slot.seriesIdx]
                 const isActive = slot.id === activeSlotId
+                const hidden = Boolean(maximizedId && maximizedId !== slot.id)
                 return (
                   <ViewportPane
                     key={slot.id}
-                    label={(
-                      <>
-                        <span className="viewer-pane-tag current">View {i + 1}</span>
-                        {series?.seriesDescription
-                          || (series ? `Series ${series.seriesNumber ?? slot.seriesIdx + 1}` : 'Empty')}
-                      </>
+                    title={panelHeaderText(
+                      display.hidePatient ? MASK : study.patientName,
+                      paneTimes[paneTimeKey(slot)] ?? null,
+                      series?.seriesDescription || (series ? `Series ${series.seriesNumber ?? slot.seriesIdx + 1}` : ''),
                     )}
                     active={isActive}
+                    hidden={hidden}
+                    maximized={maximizedId === slot.id}
+                    canMaximize={slots.length > 1}
                     onActivate={() => setActiveSlotId(slot.id)}
+                    onToggleMaximize={() => toggleMaximize(slot.id)}
+                    onClose={() => closePanel(slot.id)}
+                    onDropSeries={(idx) => dropSeries(slot.id, idx)}
                   >
                     <SlotViewport
                       detail={detail}
@@ -1174,21 +1349,90 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
 function ViewportPane({
   label,
+  title,
   active,
+  hidden = false,
+  maximized = false,
+  canMaximize = false,
   onActivate,
+  onToggleMaximize,
+  onClose,
+  onDropSeries,
   children,
 }: {
-  label: ReactNode
+  /** Compare panes keep their Current / Prior label. */
+  label?: ReactNode
+  /** RadiAnt panel header: "<patient> - <date time> - <series>", with ☐ and ×. */
+  title?: string
   active: boolean
+  hidden?: boolean
+  maximized?: boolean
+  canMaximize?: boolean
   onActivate: () => void
+  onToggleMaximize?: () => void
+  onClose?: () => void
+  onDropSeries?: (seriesIdx: number) => void
   children: ReactNode
 }) {
+  const radiant = title !== undefined
+  const [dropping, setDropping] = useState(false)
+  const accepts = (e: React.DragEvent) => Boolean(onDropSeries) && e.dataTransfer.types.includes(SERIES_DRAG_TYPE)
   return (
     <section
-      className={`viewer-pane ${active ? 'active' : ''}`}
+      className={`viewer-pane ${active ? 'active' : ''}${radiant ? ' radiant' : ''}${dropping ? ' drop-target' : ''}`}
+      style={hidden ? { display: 'none' } : undefined}
       onMouseDown={onActivate}
+      onDragEnter={(e) => { if (accepts(e)) { e.preventDefault(); setDropping(true) } }}
+      onDragOver={(e) => { if (accepts(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false) }}
+      onDrop={(e) => {
+        setDropping(false)
+        if (!accepts(e)) return
+        e.preventDefault()
+        const idx = Number(e.dataTransfer.getData(SERIES_DRAG_TYPE))
+        if (Number.isInteger(idx)) onDropSeries?.(idx)
+      }}
+      onDoubleClick={(e) => {
+        // RadiAnt: double-click on the image or the header maximises / restores (not while drawing).
+        if (!onToggleMaximize || !canMaximize) return
+        if ((e.target as HTMLElement).closest('button, .viewport-tools, .popup-menu')) return
+        if (toolsState.isInteractingWithTool) return
+        onToggleMaximize()
+      }}
     >
-      <header className="viewer-pane-label">{label}</header>
+      {radiant ? (
+        <header className="viewer-pane-label viewer-pane-header" title={title}>
+          <span className="viewer-pane-title">{title}</span>
+          {canMaximize && (
+            <button
+              type="button"
+              className="viewer-pane-btn"
+              aria-label={maximized ? 'Restore' : 'Maximize'}
+              title={maximized ? 'Restore' : 'Maximize'}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={onToggleMaximize}
+            >
+              {maximized ? (
+                <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="3.5" width="7" height="7" /><path d="M3.5 3.5V1.5h7v7h-2" /></svg>
+              ) : (
+                <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" /></svg>
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            className="viewer-pane-btn"
+            aria-label="Close panel"
+            title="Close panel"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={onClose}
+          >
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" /></svg>
+          </button>
+        </header>
+      ) : (
+        <header className="viewer-pane-label">{label}</header>
+      )}
       {children}
     </section>
   )

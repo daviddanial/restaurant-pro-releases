@@ -19,3 +19,13 @@ export async function loadDataSet(imageId: string): Promise<ParsedDataSet> {
   wadouri.dataSetCacheManager.unload(url) // our use is a snapshot; leave the cache count as it was
   return ds
 }
+
+/** The parsed file only if the image loader already has it (never downloads). */
+export function getCachedDataSet(imageId: string): ParsedDataSet | null {
+  const wadouri = dicomImageLoader.wadouri as unknown as {
+    parseImageId: (id: string) => { url: string }
+    dataSetCacheManager: { get: (url: string) => ParsedDataSet | undefined; isLoaded: (url: string) => boolean }
+  }
+  const { url } = wadouri.parseImageId(imageId)
+  return wadouri.dataSetCacheManager.isLoaded(url) ? wadouri.dataSetCacheManager.get(url) ?? null : null
+}

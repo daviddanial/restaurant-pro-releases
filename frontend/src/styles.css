@@ -719,6 +719,24 @@ button, input, select, textarea {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
 }
+/* Five panels (RadiAnt): three on top, two wider below. */
+.viewer-panes.layout-3p2 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+}
+.viewer-panes.layout-3p2 > .viewer-pane:nth-child(-n + 3) { grid-column: span 2; }
+.viewer-panes.layout-3p2 > .viewer-pane:nth-child(n + 4) { grid-column: span 3; }
+.viewer-panes.layout-3x2 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+}
+/* Rail drag: the panel under the pointer. */
+.viewer-pane.drop-target { outline: 2px dashed #e2e8f0; outline-offset: -2px; z-index: 2; }
+/* Three side by side: RadiAnt's layout after closing one panel of a 2×2. */
+.viewer-panes.layout-1x3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+}
 .viewer-panes.layout-mpr {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
@@ -870,6 +888,9 @@ button, input, select, textarea {
 .viewer-pane-tag.prior { background: rgba(139, 92, 246, 0.22); color: #c4b5fd; }
 @media (max-width: 1100px) {
   .viewer-panes.layout-1x2,
+  .viewer-panes.layout-1x3,
+  .viewer-panes.layout-3p2,
+  .viewer-panes.layout-3x2,
   .viewer-panes.layout-2x2,
   .viewer-panes.layout-mpr,
   .viewer-panes.compare {
@@ -3019,3 +3040,44 @@ a.btn-report:focus-visible {
 @media (max-width: 640px) {
   .tic-window { left: 0 !important; top: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none; max-height: none; border-radius: 0; }
 }
+
+/* ---------------------------------------------------------------- RadiAnt panel header (☐ / ×) */
+.viewer-pane.radiant { outline: none; }
+.viewer-pane-header {
+  gap: 0.25rem;
+  padding: 0 0.15rem 0 0.5rem;
+  min-height: 20px;
+  background: #2a2f36;
+  color: #cbd5e1;
+  border-bottom: 1px solid #111;
+  cursor: default;
+}
+.viewer-pane.radiant.active .viewer-pane-header { background: #5a2428; color: #f1f5f9; }
+.viewer-pane-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-pane-btn {
+  display: grid; place-items: center; flex: none;
+  width: 20px; height: 18px; padding: 0; border: 0; border-radius: 3px;
+  background: transparent; color: #e2e8f0; cursor: pointer;
+}
+.viewer-pane-btn:hover { background: rgba(255, 255, 255, 0.14); }
+.viewer-pane-btn svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.viewer-panes-empty { background: #000; }
+
+/* ---------------------------------------------------------------- RadiAnt view toggles (Split screen ▾) */
+.viewer-shell.hide-rail .viewer-series,
+.viewer-shell.distraction-free .viewer-series { display: none; }
+.viewer-shell.hide-rail .viewer-layout,
+.viewer-shell.distraction-free .viewer-layout { grid-template-columns: minmax(0, 1fr); }
+.viewer-shell.hide-toolbar .viewer-toolbar,
+.viewer-shell.distraction-free .viewer-toolbar,
+.viewer-shell.distraction-free .viewer-topstrip,
+.viewer-shell.distraction-free .viewer-pane-header { display: none; }
+body.telerad-distraction-free .topbar { display: none; }
+.viewer-layout { position: relative; }
+.toolbar-reveal {
+  position: absolute; top: 0; left: 0; right: 0; height: 10px; z-index: 20;
+  display: flex; justify-content: center;
+}
+.toolbar-reveal .btn { visibility: hidden; margin-top: 2px; }
+.toolbar-reveal:hover { height: 40px; }
+.toolbar-reveal:hover .btn { visibility: visible; }

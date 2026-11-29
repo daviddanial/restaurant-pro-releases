@@ -65,10 +65,15 @@ export function formatTicTime(ms: number | null): string {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}/${d.getUTCFullYear()} ${h % 12 || 12}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} ${h < 12 ? 'AM' : 'PM'}`
 }
 
+/** Acquisition date/time of an image (then content, then series) as epoch ms, or null. */
+export function acquisitionDateTime(ds: ParsedDataSet): number | null {
+  const t = (date: string, time: string) => dicomDateTime(headerText(ds, date), headerText(ds, time))
+  return t('00080022', '00080032') ?? t('00080023', '00080033') ?? t('00080021', '00080031')
+}
+
 /** Header fields of one point (acquisition time first, then content, then series time). */
 export function pointFromHeader(src: TicSource, ds: ParsedDataSet): TicPoint {
-  const t = (date: string, time: string) => dicomDateTime(headerText(ds, date), headerText(ds, time))
-  const time = t('00080022', '00080032') ?? t('00080023', '00080033') ?? t('00080021', '00080031')
+  const time = acquisitionDateTime(ds)
   const name = headerText(ds, '00100010')
   const id = headerText(ds, '00100020')
   return {

@@ -867,8 +867,12 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         el.addEventListener(Enums.Events.VOI_MODIFIED, onVoi)
         el.addEventListener(Enums.Events.CAMERA_MODIFIED, onCamera)
 
+        // Keep the camera on resize (maximise / restore, layout changes): the view stays as the user left it
+        // and a restore brings back exactly the same zoom and pan. The first fit comes from resetCamera on load.
+        // A pane hidden while another one is maximised has size 0: skip that.
         resizeObs = new ResizeObserver(() => {
-          engine.resize(true, false)
+          if (!el.clientWidth || !el.clientHeight) return
+          engine.resize(true, true)
         })
         resizeObs.observe(el)
 

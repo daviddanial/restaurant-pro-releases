@@ -291,3 +291,60 @@ This card's outcomes, browser 2026-11-29:
 - Two header windows → the first (dicom-image-loader createImage uses `windowCenter[0]`); no header window → the loader
   computes the window from the pixel range, so 0 and 1 match.
 Not built (not RadiAnt): "Settings → Keyboard: Default window key" option.
+
+## Card 6 — Panel header, ☐ maximise, × close, Ctrl+F4 / Shift+F4 (+ header details) (done, FR-VW-029), 2026-11-29
+
+RadiAnt 2026.1 on P04 (2×2 NC / Art / Vein / Delay):
+- Header `ANON P04 - 3/15/2026 11:10:47 AM - Liver_NC 2.00 Br40 S5 ax` + ☐ ×; active **dark red**, others grey; 1×1 →
+  **× only**; empty panel → no text, ☐ × only. The time is fixed per series: the acquisition time of the image shown
+  when the series opened (Art im 1 11:11:49.74 → "11:11:49"; NC opened at im 34 → "11:10:47"); scrolling does not change it.
+- ☐ → panel fills the image area; the button becomes restore (two squares); restore → 2×2 exactly as before.
+- × on top-right of 2×2 → **3 panels side by side** (not "2 on top + 1 wide" as the card said); Ctrl+F4 on the active →
+  2 side by side; Shift+F4 → black area, no headers; rail click → 1×1. Double-click on an image → maximise.
+- Loading % in the header: not seen (local files load instantly); not built — Telerad keeps its "Loaded n / m" bar.
+
+Telerad: as above (browser, synthetic keys and clicks): headers identical in text, ☐ / restore keep zoom (112 % → 112 %,
+others unchanged), double-click maximise / restore, × → 1×3 with the active panel kept, Ctrl+F4 → 1×2 with the panel
+now in its place active, Shift+F4 → empty, rail → 1×1 with × only, Shift+F12 → `***` in the header. Real Ctrl+F4 not
+sent: Chrome on Linux closes the tab (browser-reserved); × and Split screen ▾ › Close active panel work.
+
+Bug found and fixed along the way (pre-existing, card 7.1's symptom): in a 2×2 two panes went **black**
+("WebGL context lost"): every pane has its own rendering engine and Cornerstone gave each 7 WebGL contexts. Now 1 per
+engine (`initCornerstone.ts`; Cornerstone does the same on mobile): 2×2 with 4 series, 0 contexts lost. The 5×5 grid
+(card 7.1) still needs the shared engine.
+
+## Card 7 — Series rail to panels: click, drag, Ctrl+click, tooltip (done, FR-VW-030), 2026-11-29
+
+RadiAnt 2026.1 on P04:
+- Tooltip (5 lines + hint): `ANON P04` / `Liver_Triphase_SPH(Adult)` / `Liver_Art 2.00 Br40 S5 ax` / `3/15/2026 11:19:52 AM`
+  (= SeriesDate/SeriesTime, not the header's acquisition time) / blank / `Hold down Ctrl key and click image to open
+  series in new panel.`
+- Ctrl+click from 1×1: 1×2 → 3 side by side → 2×2 → **3 on top + 2 (wider) below**; the new panel shows the series.
+- Drag NC onto the bottom panel: it shows NC and becomes active (red header).
+
+Telerad: the same (browser): Ctrl+click 1×1 → 1×2 → 1×3 → 2×2 → 3+2 → 3×2, new panel active; all 6 render (one WebGL
+context per engine, see card 6); a 7th Ctrl+click fills the active panel (Telerad caps at 6 panels; RadiAnt goes on to
+5 × 5 — card 7.1). Tooltip identical (Vein `3/15/2026 11:21:12 AM` = SeriesTime 112112). Drag NC onto panel 2: dashed
+outline while over, then NC there and active. × from 6 → 3+2, Ctrl+F4 → 2×2. Drag tested with synthetic drag events
+(TeleRad tab not in front for a real-mouse drag). Not in this card: prior study series in any panel / rail grouped by study
+(Compare model — architecture).
+
+## Card 7 — Split screen ▾ menu: view toggles (done, FR-VW-031), 2026-11-29
+
+RadiAnt 2026.1 (P04): Split screen ▾ = Open multiple series F4 · Split series Ctrl+F5 │ Close active panel Ctrl+F4 ·
+Close all panels Shift+F4 │ ✓ Series preview bar Ctrl+Alt+F2 · ✓ Toolbar and statusbar Ctrl+Alt+F3 │ Full screen mode F ·
+Distraction free mode Shift+Alt+Enter (as the card).
+- Series preview bar off → rail gone, panels wider. Toolbar and statusbar off → toolbar and status line gone; pointing at
+  the top edge shows nothing and right-click has no entry, so the way back is Ctrl+Alt+F3 / the menu (hidden).
+- Distraction free → only images + overlay text (no rail, toolbar, status line, panel headers), borderless over the
+  screen. **Esc does not leave it**; Shift+Alt+Enter does.
+- After a restart RadiAnt shows rail and toolbar again: **not remembered** (the card expected the rail to stay hidden).
+- Ctrl+Alt+F2 / F3 were NOT sent to the test machine (Linux switches to a text console on them).
+
+Telerad: menu in RadiAnt order (layouts, Close panel entries, the two toggles with ticks, Full screen, Distraction free;
+F4 / Ctrl+F5 not listed until built). Browser: rail off → panes 1610 → 1850 px, tick follows; toolbar off → "Show toolbar"
+strip at the top edge (Telerad extra: on Linux Ctrl+Alt+F3 never reaches the browser) brings it back; Distraction free
+hides app bar, patient strip, toolbar, rail and panel headers; Shift+Alt+Enter restores all. A browser always leaves
+full screen on Esc, so Telerad also leaves distraction free then. Not remembered across reloads (as RadiAnt).
+Real Shift+Alt+Enter (and so real full screen) not tested: TeleRad tab not in front.
+Not built here: Open multiple series (F4), Split series (Ctrl+F5) — need a panel showing part of a series.
