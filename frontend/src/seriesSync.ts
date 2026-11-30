@@ -3,6 +3,7 @@
  *
  * Checked side by side in RadiAnt 2026.1 on study P04 (2026-11-27):
  *  - F5 cycles Auto → Disabled → Manual → Auto. Options (slice, zoom & pan, window) are kept.
+ *    Modes that cannot link the panes are skipped (current | prior: Disabled ↔ Manual).
  *  - Auto: panes of the same frame of reference / study with parallel planes follow each other's slice
  *    by position, both ways. Axial ↔ sagittal: neither moves. A pane that gets a new series is not
  *    realigned until the next scroll.
@@ -38,6 +39,20 @@ export const DEFAULT_SYNC: SyncSettings = {
 
 export function nextMode(mode: SyncMode): SyncMode {
   return mode === 'auto' ? 'disabled' : mode === 'disabled' ? 'manual' : 'auto'
+}
+
+/**
+ * F5 with these panes, as RadiAnt: from the mode shown, the next mode that actually links panes
+ * (Disabled always counts). Same study: Auto → Disabled → Manual → Auto. Current | prior (Auto cannot
+ * link two studies): Disabled ↔ Manual only (checked in RadiAnt 2026.1 on P07 + prior, 2026-11-30).
+ */
+export function nextUsableMode(mode: SyncMode, panes: SyncPane[]): SyncMode {
+  let m = displayedMode(mode, panes)
+  for (let i = 0; i < 3; i++) {
+    m = nextMode(m)
+    if (displayedMode(m, panes) === m) return m
+  }
+  return 'disabled'
 }
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]

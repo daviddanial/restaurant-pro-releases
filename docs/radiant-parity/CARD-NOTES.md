@@ -386,3 +386,42 @@ all nine shown with the expected colours. Two fixes found while testing: the 3D 
 showed the CT table) → it now opens from the front; Cornerstone's free-rotating 3D view does not render MIP → the two
 MIP presets use a whole-body front MIP projection (window 350/700, Inverse inverted on white), not rotatable (RadiAnt's
 are). Colours are an approximation of RadiAnt's look, not identical.
+
+## Card 7 (prior half) — Prior study series in any panel, rail grouped by study (done, FR-VW-033), 2026-11-30
+
+Approved 2026-11-30 as an exception to the no-architecture rule, built like RadiAnt. RadiAnt 2026.1 checked with
+P07 current (8/10/2026) and P07 prior (6/11/2026, "MOCK PRIOR") opened together:
+
+- Series bar: "ANON P07", then per study (older first) "6/11/2026 2:42:22 PM" (StudyDate + StudyTime), the study
+  description, "CT: 3 series", then its thumbnails. Same blocks with one study. Clicking a study block does nothing.
+- Any series of either study goes into any panel: click → active panel, drag → that panel, Ctrl+click → new panel
+  (opens at image 1, becomes active). Header "ANON P07 - 6/11/2026 2:43:26 PM - Brain_NC 2.00 Hr40 S5 ax".
+- Tooltip on a prior thumbnail: patient, the prior's description, series, the prior's series date/time, Ctrl hint.
+- F5 with current | prior: Disabled ↔ Manual only; Manual moves both by the same number of images (1 → 21).
+- Measurements: ellipses on the prior work exactly as on the current; RadiAnt keeps none after a restart (either
+  study). Copy all (Ctrl+Shift+C) on the current, Ctrl+V on prior image 6 → pasted there, values recalculated.
+- MPR from the active prior panel → "3D MPR - ANON P07 - 6/11/2026 … Brain_NC 2.00".
+- Time-intensity with an ellipse on current and prior: both listed, prior first (time order), both selected.
+
+Decision (user, option A): the prior behaves like the current in Telerad, so its measurements and key images are
+saved with the prior study.
+
+Telerad before: Compare was a fixed 1×2 (current | prior) with the layout menu locked; prior series only went to the
+right pane; the rail had "Current · date" and "Prior · date" sections; F5 went Manual → Disabled → Disabled → Manual.
+
+Telerad now: panels remember their study (`ViewportSlot.studyId`). Rail grouped by study as RadiAnt (study date/time
+read from the image header). Click, drag and Ctrl+click take series of either study; every layout, close/maximise
+and Shift+F4 work with mixed studies; ←/→ step inside the panel's study. Measurements, paste and key images on a
+prior panel save to the prior; export, print, DICOM tags, time-intensity and MPR follow the active panel's study.
+Compare stays as a Telerad shortcut: it fills current | prior (prior on the matching series, aligned once) and turns
+sync to Manual; Compare Off removes the prior from the rail and closes its panels. The prior is no longer re-matched
+each time the left series changes (RadiAnt does not do that either). F5 goes to the next mode that can link the panes.
+
+Browser (P07 + prior): rail and headers identical to RadiAnt's text; close prior panel → click current Brain 2.00 →
+Ctrl+click prior Brain 2.00 → 1×2, prior at 1/120, active; drag prior Topogram onto the left panel → left shows it
+with the prior date; prior tooltip identical to RadiAnt; Manual 1 → 21 in both; Ctrl+click to 1×3 and 2×2 mixed;
+Compare Off → only current panels, one rail block; Compare on → current | prior; MPR from the prior panel loads the
+prior's study; DICOM tags show 20260611; export of a prior image DONE; ellipse on the prior saved to the prior study
+(current untouched) and back after reload; paste current → prior saved to the prior; key image on the prior saved
+to the prior and removed again; time-intensity lists prior and current; Shift+F4 then a prior series → 1×1 prior;
+P04 (one study) → one block; Shift+F12 masks the rail name. Test measurements deleted afterwards.
