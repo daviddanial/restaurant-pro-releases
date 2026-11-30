@@ -347,7 +347,7 @@ strip at the top edge (Telerad extra: on Linux Ctrl+Alt+F3 never reaches the bro
 hides app bar, patient strip, toolbar, rail and panel headers; Shift+Alt+Enter restores all. A browser always leaves
 full screen on Esc, so Telerad also leaves distraction free then. Not remembered across reloads (as RadiAnt).
 Real Shift+Alt+Enter (and so real full screen) not tested: TeleRad tab not in front.
-Not built here: Open multiple series (F4), Split series (Ctrl+F5) — need a panel showing part of a series.
+Open multiple series (F4) and Split series (Ctrl+F5): built later, see the section of 2026-11-30 below.
 
 ## Card 8.1 — Irregular slice interval warning (done, FR-VW-028), 2026-11-29
 
@@ -425,3 +425,41 @@ prior's study; DICOM tags show 20260611; export of a prior image DONE; ellipse o
 (current untouched) and back after reload; paste current → prior saved to the prior; key image on the prior saved
 to the prior and removed again; time-intensity lists prior and current; Shift+F4 then a prior series → 1×1 prior;
 P04 (one study) → one block; Shift+F12 masks the rail name. Test measurements deleted afterwards.
+
+## Card 6/7 (open parts) — Open multiple series (F4) and Split series (Ctrl+F5) (done, FR-VW-034, FR-VW-035), 2026-11-30
+
+**Open multiple series** — RadiAnt 2026.1 on P04 (and P07 + prior), from Split screen ▾ (the F4 key sent through Wine
+did not reach it; the menu entry did):
+- Dialog "Open multiple series", line "Please select series for opening in multiple panels (hold CTRL key and click left
+  mouse button to change selection)", columns Number · Time (series time) · Modality · Series description · Patient
+  ("ANON P04"), rows in series order; with a prior open, the prior's rows first. Nothing selected at first.
+- Click = one row, Ctrl+click toggles, Shift+click = range; double-click a row opens only that series (1×1).
+- Find text: any column, any case ("ART" → Liver_Art ax + sag Radial; "11:21" → sag Radial + Vein).
+- OK: panels in list order (Vein, NC, Art clicked → NC | Art | Vein), the last panel active; 3 → three side by side
+  (not the card's 2 + 1), 4 → 2×2, 5 → 3 + 2, 6 → 3×2. A series already open keeps its image (Art stayed at 51).
+  OK with nothing selected, Cancel and Esc change nothing.
+
+**Split series** — RadiAnt 2026.1 on the synthetic study of capture 07g (builder rebuilt without numpy, same positions):
+- TWO STACKS (from Im 1 and from Im 75) → 70/70 (img 70, z −172.5) | 50/50 (img 120, z −122.5).
+- NORMAL | DWI (DWI active) → 2×2: NORMAL unchanged, b0 (img 20), b500 (img 40), b1000 (img 60), each 20/20, the
+  last part (b1000) active. DWI (active) | NORMAL → b0 | NORMAL / b500 | b1000: part 1 replaces the active panel, the
+  other parts go after the last panel.
+- TWO ORIENT → axial 50/50 | coronal 1/30 (img 51, y −60). TWO PHASES → 60/60 | 40/40.
+- NORMAL: the menu entry is enabled (2026.1) and Ctrl+F5 only jumps 1/60 → 60/60.
+- Headers have no part suffix ("… - DWI LIKE"); with no acquisition/series time the header shows the study date/time.
+- Rule for the image shown: each part opens at its image lowest along the slice normal (axial: lowest z; the coronal
+  part rises in y, so its first image). Card text said Im 1 and "(part 1/2)"; RadiAnt does neither.
+
+Telerad: F4 / Split screen ▾ → Open multiple series (same text, columns, selection, Find, OK/Cancel/Esc, list order,
+last panel active, both studies when a prior is open). Telerad opens at most 6 panels: with more selected the dialog
+says so and the first 6 open (RadiAnt: 7 → 3×3; needs card 7.1). Ctrl+F5 / Split screen ▾ → Split series
+(`splitSeries.ts`: parts by orientation, then by repeat; `ViewportSlot.part`); a rail click puts the whole series back;
+Ctrl+F5 on a part or a normal series only moves to the lowest image. Panel header: study date/time when the image has
+no acquisition, content or series time (as RadiAnt).
+
+Browser: P04 rows identical to RadiAnt (times to the second); Find, Ctrl/Shift selection, 3/4/5/6 layouts, last panel
+active, double-click, Esc, empty OK; 8 selected → note + first 6; P07 + prior → 6 rows prior first, prior | current.
+Split study uploaded to local Telerad: TWO STACKS 70/70 | 50/50 (img 70, img 120); NORMAL | DWI and DWI | NORMAL as
+RadiAnt with b0/b500/b1000 burned labels; TWO ORIENT 50/50 | 1/30; TWO PHASES 60/60 | 40/40; NORMAL 1/60 → 60/60;
+Ctrl+F5 on a part: no change; rail click on the b500 panel → 1/60 there only. Real keys in Chrome (Linux): Ctrl+F5
+split the active panel and did not reload the page; F4 opened the dialog, Esc closed it.
