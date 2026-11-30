@@ -40,7 +40,7 @@ type Props = {
   seriesUid: string
   instances: MprInstance[]
   modality?: string | null
-  /** When true, CrosshairsTool links the three planes; 4th pane follows that center. */
+  /** Initial "Link views" (CrosshairsTool links the three planes; 4th pane follows that center). */
   linkViews?: boolean
 }
 
@@ -123,8 +123,10 @@ export function MprViewer({
   seriesUid,
   instances,
   modality,
-  linkViews = true,
+  linkViews: initialLinkViews = true,
 }: Props) {
+  // "Link views" lives in this view's own toolbar (the MPR window), not in the main viewer's.
+  const [linkViews, setLinkViews] = useState(initialLinkViews)
   const reactId = useId().replace(/:/g, '')
   const renderingEngineId = `telerad-mpr-re-${reactId}`
   const planeToolGroupId = `telerad-mpr-planes-${reactId}`
@@ -301,7 +303,9 @@ export function MprViewer({
         corEl.addEventListener(Enums.Events.CAMERA_MODIFIED, onCamera)
 
         resizeObs = new ResizeObserver(() => {
-          engine.resize(true, false)
+          // Hidden (minimised window) → nothing to draw; resizing the window keeps zoom, pan and slices.
+          if (!axialEl.clientWidth || !axialEl.clientHeight) return
+          engine.resize(true, true)
         })
         resizeObs.observe(axialEl)
         resizeObs.observe(sagEl)
@@ -563,6 +567,10 @@ export function MprViewer({
       <div className="mpr-toolbar">
         <span className="mpr-toolbar-title">MPR</span>
         <span className="muted">{imageIds.length} slices</span>
+        <label className="viewer-compare-sync">
+          <input type="checkbox" checked={linkViews} onChange={(e) => setLinkViews(e.target.checked)} />
+          Link views
+        </label>
 
         <div className="mpr-presets" role="group" aria-label="4th pane mode">
           <button

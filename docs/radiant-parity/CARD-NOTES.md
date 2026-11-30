@@ -497,3 +497,35 @@ left panel unchanged; Ctrl+Alt+2 → 367/732, S I A P; Ctrl+Alt+3 → 1/239; MPR
 Home → Topogram, ← → previous series, End → last series (normal images); wheel 257 → 260 → 258; Ctrl+wheel no scroll; middle drag WW 190 → 670; Browse drag down 257 → 297;
 F12 hides the overlay; maximise / restore / close; rail click → normal images; Topogram → MPR button grey and
 Ctrl+Alt+1 does nothing; two full cycles with no console error or WebGL warning.
+
+## Card 6.1 (part 1) — Floating 3D MPR window (done, FR-VW-037), 2026-11-30
+
+RadiAnt 2026.1 on P04 (main window 1850 × 1016 at 70,101):
+- MPR button (or MPR ▾ → 3D MPR) opens a separate window "3D MPR - ANON P04 - 3/15/2026 11:18:32 AM - Liver_Delay 2.00
+  Br40 S5 ax" (no age), 800 × 600 at 605,311 (centred over the main window); move, resize, minimise, maximise, close.
+- Not modal: with the window open, a rail click changed the main panel (Liver_Vein); the window stayed.
+- Every click opens a new window, also for the same series (3 windows: Delay, Vein, Vein). Esc does not close it.
+- Inside (for part 2): sagittal top-left, axial bottom-left, coronal right half; squares sagittal blue, axial yellow,
+  coronal pink; lines with round handles; "MPR" top-left, "WL: 90 WW: 190 [D]" bottom-left; double-click a pane →
+  fills the window, again → back. Layout ▾: ✓ 2 Columns [2|1] · 2 Columns [1|2] · 3 Columns · 2 Rows [2|1] · 2 Rows
+  [1|2] · 3 Rows │ Next layout F4 │ Maximize viewport Enter. Toolbar: reset, save ▾, print ▾ │ layout ▾, crosshair ▾
+  │ 3D rotate, roll, browse, pan, zoom ▾, window ▾, thickness ▾ │ measurements ▾ │ settings … full screen. No 3D / MIP
+  pane (3D VR is its own window, card 8.2).
+
+Telerad (part 1): MPR no longer replaces the reading layout. It opens `MprWindow` over the page (800 × 600 centred,
+each next one 24 px lower), RadiAnt title, drag / resize (edges, corner) / minimise (bar at the bottom) / maximise
+(also double-click the title) / close; the window comes to the front when clicked; viewer keys stand down while it has
+the focus. Every click opens a new window; at most 3 (each keeps its own volume in memory) — a fourth shows a message.
+Inside is today's MPR view unchanged (axial | sagittal / coronal | MIP-VR, with the nine 3D presets) with Link views
+moved into its toolbar; resizing keeps zoom, pan and slices. Part 2: RadiAnt's panes, colours, overlay, layouts and
+toolbar; pop-out to a second browser window with the reference lines (card 6.5).
+
+Browser (P04, Liver_Art | Liver_Delay): window 800 × 600 at 525,138 in a 1850 × 876 page, title as RadiAnt; panels
+underneath unchanged (same slices, W/L, zoom); drag −200/−60, resize to 950 × 700, minimise → bar 260 × 32 at the
+bottom, restore same place and size, maximise → 1850 × 876, restore; rail click with the window open → Liver_Vein in
+the active panel; 2nd and 3rd windows (same series too), 4th → message; ↓ with the focus in the window does not move
+the panels (control without window: 1 → 4); close all → panels unchanged; GAP2_5 series → slice interval warning,
+then the window. Open/close on a normal series: no console errors.
+
+Found (pre-existing, MprViewer unchanged): on the GAP2_5 test series (irregular gaps) Cornerstone cannot build the
+volume geometry; the crosshairs throw on every camera change and the MIP pane stays empty. To fix with part 2.
