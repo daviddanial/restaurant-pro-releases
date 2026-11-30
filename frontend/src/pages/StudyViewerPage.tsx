@@ -8,7 +8,7 @@ import {
   displayedMode,
   loadSyncSettings,
   manualSliceTarget,
-  nextMode,
+  nextUsableMode,
   saveSyncSettings,
   sliceLinked,
   syncPaneFromSeries,
@@ -64,7 +64,7 @@ import { ViewerExportMenu } from '../components/ViewerExportMenu'
 import { clearShareToken, shareApi, shareBlob } from '../shareApi'
 import { resolveImageSource, type ImageSource } from '../imageSource'
 import { pickDefaultMprSeriesIdx, seriesSupportsMpr } from '../mprEligibility'
-import { defaultPrior, formatInterval, formatStudyDate, matchPriorSeries } from '../priors'
+import { defaultPrior, formatStudyDate, matchPriorSeries } from '../priors'
 import type { SeriesDto, StudyDetail, StudyListItem } from '../types'
 import {
   LAYOUT_OPTIONS,
@@ -72,6 +72,12 @@ import {
   clampActiveId,
   addSlot,
   closeSlot,
+  compareSlots,
+  decodeSeriesDrag,
+  dropStudySlots,
+  encodeSeriesDrag,
+  railStudyOrder,
+  studySeriesSummary,
   layoutClassName,
   layoutForCount,
   panelHeaderText,
@@ -81,21 +87,23 @@ import {
 import { ViewerToolsSlotContext } from '../viewerToolsSlot'
 
 type SeriesRailProps = {
+  /** A prior's id; absent = the current study. */
+  studyId?: string
   studyUid: string
   series: SeriesDto[]
   activeIdx: number | null
   /** newPanel: Ctrl+click (RadiAnt) opens the series in a new panel. */
   onSelect: (idx: number, newPanel?: boolean) => void
-  /** Thumbnails can be dragged onto a panel (current study, normal layout). */
+  /** Thumbnails can be dragged onto a panel (any study, as RadiAnt). */
   draggable?: boolean
   /** RadiAnt thumbnail tooltip; built when the pointer enters a thumbnail. */
   tooltip?: (s: SeriesDto) => Promise<string>
 }
 
-/** Drag data type for a series index dragged from the rail. */
+/** Drag data type for a series dragged from the rail ("<studyId>|<series index>"). */
 const SERIES_DRAG_TYPE = 'application/x-telerad-series'
 
-function SeriesRail({ studyUid, series, activeIdx, onSelect, draggable = false, tooltip }: SeriesRailProps) {
+function SeriesRail({ studyId, studyUid, series, activeIdx, onSelect, draggable = false, tooltip }: SeriesRailProps) {
   const [tips, setTips] = useState<Record<string, string>>({})
   if (series.length === 0) {
     return <div className="muted">No series metadata yet.</div>
@@ -113,7 +121,7 @@ function SeriesRail({ studyUid, series, activeIdx, onSelect, draggable = false, 
             title={tips[s.id]}
             draggable={draggable}
             onDragStart={(e) => {
-              e.dataTransfer.setData(SERIES_DRAG_TYPE, String(idx))
+              e.dataTransfer.setData(SERIES_DRAG_TYPE, encodeSeriesDrag(studyId, idx))
               e.dataTransfer.effectAllowed = 'copy'
             }}
             onMouseEnter={() => {
@@ -147,6 +155,38 @@ function SeriesRail({ studyUid, series, activeIdx, onSelect, draggable = false, 
   )
 }
 
+/** RadiAnt rail study block: "8/10/2026 2:42:22 PM" (StudyDate + StudyTime), description, "CT: 3 series". */
+function StudyRailHeader({ detail, prior }: { detail: StudyDetail; prior: boolean }) {
+  const [when, setWhen] = useState<string>(() => fallbackStudyDate(detail.study.studyDate))
+  useEffect(() => {
+    let cancelled = false
+    const s = detail.series.find((x) => x.instances.length)
+    const first = s?.instances[0]
+    setWhen(fallbackStudyDate(detail.study.studyDate))
+    if (!s || !first) return
+    loadDataSet(buildWadoUriImageId(detail.study.studyInstanceUid, s.seriesInstanceUid, first.sopInstanceUid))
+      .then((ds) => {
+        const t = dicomDateTime(headerText(ds, '00080020'), headerText(ds, '00080030'))
+        if (!cancelled && t != null) setWhen(formatTicTime(t))
+      })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [detail])
+  return (
+    <div className={`rail-study${prior ? ' prior' : ''}`} title={prior ? 'Prior study' : 'Current study'}>
+      <span className="rail-study-date">{when}</span>
+      <span className="rail-study-desc">{detail.study.studyDescription ?? ''}</span>
+      <span className="rail-study-count">{studySeriesSummary(detail.series)}</span>
+    </div>
+  )
+}
+
+/** Study date as RadiAnt writes it (M/D/YYYY) until the header's time is read. */
+function fallbackStudyDate(value: string | null): string {
+  const m = value ? /^(\d{4})-(\d{2})-(\d{2})/.exec(value) : null
+  return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : ''
+}
+
 type StudyViewerProps = {
   /** Public patient share: same viewer, staff chrome hidden; data via share JWT. */
   shareMode?: boolean
@@ -174,8 +214,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const [priors, setPriors] = useState<StudyListItem[]>([])
   const [priorId, setPriorId] = useState<string | null>(null)
   const [priorDetail, setPriorDetail] = useState<StudyDetail | null>(null)
-  const [priorSeriesIdx, setPriorSeriesIdx] = useState(0)
-  const [priorInstanceIdx, setPriorInstanceIdx] = useState(0)
+  /** Study MPR shows (the active panel's when MPR opened): a prior's id, or null = current. */
+  const [mprStudyId, setMprStudyId] = useState<string | null>(null)
 
   const viewportRefs = useRef<Record<string, DicomViewportHandle | null>>({})
 
@@ -226,7 +266,30 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       onRemoveKeyImage: async (id: string) => { await deleteKeyImage(studyId, id); await reloadKeyImages() },
     }
   }, [studyId, shareMode, canEdit, user?.role, keyImages, reloadKeyImages])
-  const priorViewport = useRef<DicomViewportHandle>(null)
+
+  // The prior behaves like the current (RadiAnt measures on any study): its measurements and key images
+  // are saved with the prior study.
+  const priorStudyId = priorDetail?.study.id
+  const [priorKeyImages, setPriorKeyImages] = useState<KeyImage[]>([])
+  const reloadPriorKeyImages = useCallback(async () => {
+    if (!priorStudyId || shareMode) return
+    setPriorKeyImages(await listKeyImages(priorStudyId))
+  }, [priorStudyId, shareMode])
+  useEffect(() => {
+    setPriorKeyImages([])
+    reloadPriorKeyImages().catch(() => undefined)
+  }, [reloadPriorKeyImages])
+  const priorPersist = useMemo<Omit<ViewportPersistence, 'seriesDescription'> | null>(() => {
+    if (!priorStudyId || shareMode) return null
+    return {
+      studyId: priorStudyId,
+      canEdit,
+      canEditOthers: user?.role === 'ADMIN',
+      keyImages: priorKeyImages,
+      onAddKeyImage: async (req: KeyImageRequest) => { await addKeyImage(priorStudyId, req); await reloadPriorKeyImages() },
+      onRemoveKeyImage: async (id: string) => { await deleteKeyImage(priorStudyId, id); await reloadPriorKeyImages() },
+    }
+  }, [priorStudyId, shareMode, canEdit, user?.role, priorKeyImages, reloadPriorKeyImages])
   const display = useAnnotationsDisplay()
   const [tagsTarget, setTagsTarget] = useState<DicomTagsTarget | null>(null)
   const [sliceWarning, setSliceWarning] = useState(false)
@@ -343,8 +406,6 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       return
     }
     let cancelled = false
-    setPriorSeriesIdx(0)
-    setPriorInstanceIdx(0)
     loadStudy<StudyDetail>(studyPath(priorId))
       .then(async (data) => {
         const source: ImageSource = shareMode ? { kind: 'cloud' } : await resolveImageSource(data.study)
@@ -360,20 +421,27 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     }
   }, [priorId, loadStudy, studyPath, shareMode])
 
-  const comparing = Boolean(priorId && priorDetail) && !mprMode
-  // Prior compare always uses a dedicated 1×2 (current | prior). Same-study multi
-  // layouts apply only when Compare is Off. MPR replaces the stack grid entirely.
-  const effectiveLayout: LayoutMode = comparing ? '1x2' : layout
+  /** A prior is open: its series are in the rail and can go into any panel (RadiAnt). */
+  const comparing = Boolean(priorId && priorDetail)
+  const effectiveLayout: LayoutMode = layout
+  /** The study a panel shows: the open prior, or the current study. */
+  const studyOf = useCallback((slot: ViewportSlot | undefined): StudyDetail | null => (
+    slot?.studyId ? (priorDetail && priorDetail.study.id === slot.studyId ? priorDetail : null) : detail
+  ), [detail, priorDetail])
+  const studyKeyOf = (d: StudyDetail | null): string | undefined => (d && d !== detail ? d.study.id : undefined)
 
+  // MPR (RadiAnt): the active panel's series, in its study.
+  const mprDetail = mprStudyId && priorDetail?.study.id === mprStudyId ? priorDetail : detail
   const enterMpr = useCallback(() => {
-    if (!detail) return
-    const preferred = slots.find((s) => s.id === activeSlotId)?.seriesIdx
-    const idx = pickDefaultMprSeriesIdx(detail.series, detail.study.modality, preferred)
+    const slot = slots.find((s) => s.id === activeSlotId)
+    const d = studyOf(slot)
+    if (!d) return
+    const idx = pickDefaultMprSeriesIdx(d.series, d.study.modality, slot?.seriesIdx)
     if (idx < 0) return
-    setPriorId(null)
+    setMprStudyId(slot?.studyId ?? null)
     setMprSeriesIdx(idx)
     setMprMode(true)
-  }, [detail, slots, activeSlotId])
+  }, [slots, activeSlotId, studyOf])
 
   const exitMpr = useCallback(() => {
     setMprMode(false)
@@ -393,15 +461,16 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
   // Seed / clamp slots when series metadata arrives or shrinks.
   useEffect(() => {
-    if (!detail || comparing || mprMode) return
+    if (!detail || mprMode) return
     setSlots((prev) => buildSlots(layout, detail.series.length, prev))
-  }, [detail?.series.length, layout, comparing, detail, mprMode])
+  }, [detail?.series.length, layout, detail, mprMode])
 
   const slotsRef = useRef(slots)
   slotsRef.current = slots
   const activeSlot = slots.find((s) => s.id === activeSlotId) ?? slots[0]
   const activeSeriesIdx = activeSlot?.seriesIdx ?? 0
-  const mprSeries = detail?.series?.[mprSeriesIdx]
+  const activeDetail = studyOf(activeSlot) ?? detail
+  const mprSeries = mprDetail?.series?.[mprSeriesIdx]
 
   // RadiAnt: opening 3D MPR (and 3D VR, our MPR's 4th pane) on a series whose largest slice gap is more
   // than twice the usual one shows "The slice interval is not regular…" once; no badge afterwards.
@@ -414,25 +483,40 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   }, [mprMode, mprSeries])
 
   const mprEligible = Boolean(
-    detail && pickDefaultMprSeriesIdx(detail.series, detail.study.modality) >= 0,
+    activeDetail && pickDefaultMprSeriesIdx(activeDetail.series, activeDetail.study.modality) >= 0,
   )
 
-  // Pair prior series to the series shown in the left (first) slot while comparing.
-  const compareSeriesIdx = comparing ? (slots[0]?.seriesIdx ?? 0) : activeSeriesIdx
-  const compareSeries = detail?.series?.[compareSeriesIdx]
-
+  // Compare = Telerad shortcut for RadiAnt's Ctrl+click on a prior series: current | prior, the prior on the
+  // matching series, aligned once by relative position in the stack (Manual sync keeps the offset). After
+  // that every panel is a normal panel (any series of either study, any layout). Compare Off: the prior
+  // leaves the rail and its panels close.
+  const comparedRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!priorDetail || !compareSeries) return
-    const matched = matchPriorSeries(compareSeries, priorDetail.series)
-    if (matched < 0) return
-    setPriorSeriesIdx(matched)
-    // Align the prior once by relative position in the stack (Telerad); Manual sync keeps it.
-    const left = slotsRef.current[0]
-    const leftCount = compareSeries.instances.length
+    if (!detail) return
+    const pid = priorDetail?.study.id ?? null
+    if (pid === comparedRef.current) return
+    comparedRef.current = pid
+    setMaximizedId(null)
+    setAllClosed(false)
+    if (!pid || !priorDetail) {
+      const rest = dropStudySlots(slotsRef.current, detail.series.length)
+      setSlots(rest)
+      setLayout(layoutForCount(rest.length))
+      setActiveSlotId((a) => clampActiveId(a, rest))
+      setMprStudyId(null)
+      return
+    }
+    const left = slotsRef.current.find((s) => !s.studyId) ?? buildSlots('1x1', detail.series.length)[0]
+    const leftSeries = detail.series[left.seriesIdx]
+    const matched = Math.max(0, matchPriorSeries(leftSeries, priorDetail.series))
+    const leftCount = leftSeries?.instances.length ?? 0
     const priorCount = priorDetail.series[matched]?.instances.length ?? 0
-    const frac = left && leftCount > 1 ? left.instanceIdx / (leftCount - 1) : 0
-    setPriorInstanceIdx(priorCount > 1 ? Math.round(frac * (priorCount - 1)) : 0)
-  }, [compareSeries, priorDetail])
+    const frac = leftCount > 1 ? left.instanceIdx / (leftCount - 1) : 0
+    const next = compareSlots(slotsRef.current, detail.series.length, pid, matched, priorCount > 1 ? Math.round(frac * (priorCount - 1)) : 0)
+    setSlots(next)
+    setLayout('1x2')
+    setActiveSlotId(next[0].id)
+  }, [detail, priorDetail])
 
   /**
    * Last image shown per pane and series: going back to a series returns to where the reader was
@@ -440,50 +524,60 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
    */
   const seriesPosRef = useRef(new Map<string, number>())
 
-  const setSlotSeries = useCallback((slotId: string, seriesIdx: number) => {
-    setSlots((prev) => prev.map((s) => (
-      s.id === slotId ? { ...s, seriesIdx, instanceIdx: seriesPosRef.current.get(`${slotId}|${seriesIdx}`) ?? 0 } : s
-    )))
+  const posKey = (slotId: string, studyId: string | undefined, seriesIdx: number) => `${slotId}|${studyId ?? ''}|${seriesIdx}`
+
+  /** Show a series (of the current study, or of the prior when studyId is given) in a panel. */
+  const setSlotSeries = useCallback((slotId: string, seriesIdx: number, studyId?: string) => {
+    setSlots((prev) => prev.map((s) => {
+      if (s.id !== slotId) return s
+      const { wl: _wl, studyId: _old, ...rest } = s
+      void _wl; void _old
+      return { ...rest, ...(studyId ? { studyId } : {}), seriesIdx, instanceIdx: seriesPosRef.current.get(posKey(slotId, studyId, seriesIdx)) ?? 0 }
+    }))
   }, [])
 
   const setSlotInstance = useCallback((slotId: string, instanceIdx: number) => {
     setSlots((prev) => prev.map((s) => {
       if (s.id !== slotId) return s
-      seriesPosRef.current.set(`${slotId}|${s.seriesIdx}`, instanceIdx)
+      seriesPosRef.current.set(posKey(slotId, s.studyId, s.seriesIdx), instanceIdx)
       return { ...s, instanceIdx }
     }))
   }, [])
 
-  /** Show a key image in the active pane (left pane when comparing), with its window/level. */
+  /** Show a key image (current study) in the active pane, with its window/level. */
   const jumpToKeyImage = useCallback((k: KeyImage) => {
     if (!detail) return
     const seriesIdx = detail.series.findIndex((s) => s.seriesInstanceUid === k.seriesInstanceUid)
     if (seriesIdx < 0) return
     const instanceIdx = Math.max(0, detail.series[seriesIdx].instances.findIndex((i) => i.sopInstanceUid === k.sopInstanceUid))
     if (mprMode) setMprMode(false)
-    const targetId = comparing ? (slots[0]?.id ?? 'slot-0') : (activeSlot?.id ?? slots[0]?.id ?? 'slot-0')
+    if (allClosed) {
+      setAllClosed(false)
+      setLayout('1x1')
+      setSlots([{ id: 'slot-0', seriesIdx, instanceIdx }])
+      setActiveSlotId('slot-0')
+      return
+    }
+    const targetId = activeSlot?.id ?? slots[0]?.id ?? 'slot-0'
     const wl = k.windowWidth && k.windowWidth > 0 && k.windowCenter != null
       ? { center: k.windowCenter, width: k.windowWidth, key: `${k.id}:${Date.now()}` }
       : undefined
-    setSlots((prev) => prev.map((s) => (s.id === targetId ? { ...s, seriesIdx, instanceIdx, wl } : s)))
+    setSlots((prev) => prev.map((s) => (s.id === targetId ? { id: s.id, seriesIdx, instanceIdx, ...(wl ? { wl } : {}) } : s)))
     setActiveSlotId(targetId)
-  }, [detail, mprMode, comparing, slots, activeSlot])
+  }, [detail, mprMode, slots, activeSlot, allClosed])
 
-  const onSeriesSelect = useCallback((seriesIdx: number, newPanel = false) => {
+  /** Rail click (RadiAnt): the series goes into the active panel; Ctrl+click opens a new panel. Any study. */
+  const onSeriesSelect = useCallback((seriesIdx: number, newPanel = false, studyId?: string) => {
     if (mprMode) {
-      if (!detail || !seriesSupportsMpr(detail.series[seriesIdx], detail.study.modality)) return
+      const d = studyId ? priorDetail : detail
+      if (!d || !seriesSupportsMpr(d.series[seriesIdx], d.study.modality)) return
+      setMprStudyId(studyId ?? null)
       setMprSeriesIdx(seriesIdx)
       return
     }
-    if (comparing) {
-      const leftId = slots[0]?.id ?? 'slot-0'
-      setSlotSeries(leftId, seriesIdx)
-      setActiveSlotId(leftId)
-      return
-    }
-    if (newPanel && !allClosed && !mprMode && !comparing) {
+    if (newPanel && !allClosed) {
       // RadiAnt Ctrl+click: the series opens in a new panel (1×1 → 1×2 → 3 → 2×2 → 3 + 2 → 3×2).
-      const grown = addSlot(slots, seriesIdx)
+      const grown = addSlot(slots, seriesIdx, studyId)
       if (grown) {
         setMaximizedId(null)
         setLayout(layoutForCount(grown.slots.length))
@@ -497,37 +591,40 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       // After Close all panels a rail click shows that series in a single panel (RadiAnt).
       setAllClosed(false)
       setLayout('1x1')
-      setSlots([{ id: 'slot-0', seriesIdx, instanceIdx: 0 }])
+      setSlots([{ id: 'slot-0', ...(studyId ? { studyId } : {}), seriesIdx, instanceIdx: 0 }])
       setActiveSlotId('slot-0')
       return
     }
     const targetId = activeSlot?.id ?? slots[0]?.id
     if (!targetId) return
-    setSlotSeries(targetId, seriesIdx)
+    setSlotSeries(targetId, seriesIdx, studyId)
     setActiveSlotId(targetId)
-  }, [mprMode, detail, comparing, activeSlot?.id, slots, setSlotSeries, allClosed])
+  }, [mprMode, detail, priorDetail, activeSlot?.id, slots, setSlotSeries, allClosed])
 
   // ---------------------------------------------------------------- panels (RadiAnt ☐ / × / Ctrl+F4 / Shift+F4)
   /** Rail drag (RadiAnt): the dropped series replaces the panel's series and the panel becomes active. */
-  const dropSeries = useCallback((slotId: string, seriesIdx: number) => {
-    if (!detail || seriesIdx < 0 || seriesIdx >= detail.series.length) return
-    setSlotSeries(slotId, seriesIdx)
+  const dropSeries = useCallback((slotId: string, seriesIdx: number, studyId?: string) => {
+    const d = studyId ? (priorDetail?.study.id === studyId ? priorDetail : null) : detail
+    if (!d || seriesIdx < 0 || seriesIdx >= d.series.length) return
+    setSlotSeries(slotId, seriesIdx, studyId)
     setActiveSlotId(slotId)
-  }, [detail, setSlotSeries])
+  }, [detail, priorDetail, setSlotSeries])
 
   /** RadiAnt thumbnail tooltip: patient, study, series, series date/time, then how to open in a new panel. */
-  const seriesTooltip = useCallback(async (s: SeriesDto): Promise<string> => {
+  const tooltipFor = useCallback((d: StudyDetail) => async (s: SeriesDto): Promise<string> => {
     const first = s.instances[0]
     let when = ''
-    if (first && detail) {
-      const ds = await loadDataSet(buildWadoUriImageId(detail.study.studyInstanceUid, s.seriesInstanceUid, first.sopInstanceUid)).catch(() => null)
+    if (first) {
+      const ds = await loadDataSet(buildWadoUriImageId(d.study.studyInstanceUid, s.seriesInstanceUid, first.sopInstanceUid)).catch(() => null)
       if (ds) when = formatTicTime(dicomDateTime(headerText(ds, '00080021'), headerText(ds, '00080031')) ?? acquisitionDateTime(ds))
     }
-    const name = display.hidePatient ? MASK : (detail?.study.patientName ?? '').replace(/\^+/g, ' ').trim()
-    return [name, detail?.study.studyDescription ?? '', s.seriesDescription ?? '', when, '',
+    const name = display.hidePatient ? MASK : (d.study.patientName ?? '').replace(/\^+/g, ' ').trim()
+    return [name, d.study.studyDescription ?? '', s.seriesDescription ?? '', when, '',
       'Hold down Ctrl key and click image to open series in new panel.'].join('\n')
-  }, [detail, display.hidePatient])
-  const panelsEditable = !comparing && !mprMode
+  }, [display.hidePatient])
+  const currentTooltip = useMemo(() => (detail ? tooltipFor(detail) : undefined), [detail, tooltipFor])
+  const priorTooltip = useMemo(() => (priorDetail ? tooltipFor(priorDetail) : undefined), [priorDetail, tooltipFor])
+  const panelsEditable = !mprMode
   const linuxConsoleKeys = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)
     ? 'On Linux Ctrl+Alt+F2 / F3 switch the console; use this menu' : undefined
   const closeAllPanels = useCallback(() => {
@@ -555,7 +652,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   }, [maximizedId, slots])
 
   // Header date/time: read once from the image the panel shows (already loaded, never downloaded again).
-  const paneTimeKey = (slot: ViewportSlot) => `${slot.id}|${detail?.series[slot.seriesIdx]?.seriesInstanceUid ?? ''}`
+  const paneTimeKey = (slot: ViewportSlot) => `${slot.id}|${studyOf(slot)?.series[slot.seriesIdx]?.seriesInstanceUid ?? ''}`
   useEffect(() => {
     if (!detail || !panelsEditable || allClosed) return
     const missing = () => slots.filter((sl) => paneTimes[paneTimeKey(sl)] === undefined)
@@ -573,46 +670,28 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail, slots, paneTimes, panelsEditable, allClosed])
 
-  /** ←/→/Home/End in a pane (RadiAnt): previous/next/first/last series, stopping at the ends. */
-  const priorPosRef = useRef(new Map<number, number>())
+  /** ←/→/Home/End in a pane (RadiAnt): previous/next/first/last series of the panel's study, stopping at the ends. */
   const stepSeries = useCallback((slotId: string, step: SeriesStep) => {
-    if (slotId === 'prior') {
-      const count = priorDetail?.series.length ?? 0
-      const next = seriesStepTarget(priorSeriesIdx, count, step)
-      if (next === priorSeriesIdx) return
-      priorPosRef.current.set(priorSeriesIdx, priorInstanceIdx)
-      setPriorSeriesIdx(next)
-      setPriorInstanceIdx(priorPosRef.current.get(next) ?? 0)
-      return
-    }
     const slot = slots.find((s) => s.id === slotId)
-    if (!detail || !slot) return
-    const next = seriesStepTarget(slot.seriesIdx, detail.series.length, step)
-    if (next !== slot.seriesIdx) setSlotSeries(slotId, next)
-  }, [detail, priorDetail, priorSeriesIdx, priorInstanceIdx, slots, setSlotSeries])
+    const d = studyOf(slot)
+    if (!d || !slot) return
+    const next = seriesStepTarget(slot.seriesIdx, d.series.length, step)
+    if (next !== slot.seriesIdx) setSlotSeries(slotId, next, slot.studyId)
+  }, [slots, studyOf, setSlotSeries])
   const openPrint = useCallback(() => setPrintOpen(true), [])
 
   // ---------------------------------------------------------------- series synchronization
 
-  /** Geometry of each visible pane (current | prior when comparing). Recomputed only when a pane's series changes. */
-  const paneSeriesKey = !detail || mprMode ? ''
-    : comparing ? `${slots[0]?.id}:${slots[0]?.seriesIdx}|prior:${priorSeriesIdx}`
-      : slots.map((sl) => `${sl.id}:${sl.seriesIdx}`).join('|')
+  /** Geometry of each visible pane (any study). Recomputed only when a pane's series changes. */
+  const paneSeriesKey = !detail || mprMode || allClosed ? ''
+    : slots.map((sl) => `${sl.id}:${sl.studyId ?? ''}:${sl.seriesIdx}`).join('|')
   const syncPanes = useMemo((): { id: string; pane: SyncPane }[] => {
-    if (!detail || mprMode) return []
-    const own = (id: string, seriesIdx: number) => {
-      const series = detail.series[seriesIdx]
-      return series ? [{ id, pane: syncPaneFromSeries(detail.study.studyInstanceUid, detail.study.modality, series) }] : []
-    }
-    if (comparing && priorDetail) {
-      const left = slots[0]
-      const prior = priorDetail.series[priorSeriesIdx]
-      return [
-        ...(left ? own(left.id, left.seriesIdx) : []),
-        ...(prior ? [{ id: 'prior', pane: syncPaneFromSeries(priorDetail.study.studyInstanceUid, priorDetail.study.modality, prior) }] : []),
-      ]
-    }
-    return slots.flatMap((sl) => own(sl.id, sl.seriesIdx))
+    if (!detail || mprMode || allClosed) return []
+    return slots.flatMap((sl) => {
+      const d = studyOf(sl)
+      const series = d?.series[sl.seriesIdx]
+      return d && series ? [{ id: sl.id, pane: syncPaneFromSeries(d.study.studyInstanceUid, d.study.modality, series) }] : []
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on series identity, not on scrolling
   }, [paneSeriesKey, detail, priorDetail])
   const shownSyncMode = displayedMode(sync.mode, syncPanes.map((p) => p.pane))
@@ -620,8 +699,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
   const syncStateRef = useRef({ sync, syncPanes })
   syncStateRef.current = { sync, syncPanes }
-  const handleFor = useCallback((paneId: string): DicomViewportHandle | null | undefined =>
-    (paneId === 'prior' ? priorViewport.current : viewportRefs.current[paneId]), [])
+  const handleFor = useCallback((paneId: string): DicomViewportHandle | null | undefined => viewportRefs.current[paneId], [])
 
   // Last index seen per pane, for Manual (move by the same distance). Reset when a pane changes series:
   // the next scroll aligns it, as in RadiAnt.
@@ -693,8 +771,9 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   }, [handleFor])
 
   const cycleSync = useCallback(() => {
-    if (syncStateRef.current.syncPanes.length < 2) return
-    setSync((s) => ({ ...s, mode: nextMode(s.mode) }))
+    const panes = syncStateRef.current.syncPanes.map((p) => p.pane)
+    if (panes.length < 2) return
+    setSync((s) => ({ ...s, mode: nextUsableMode(s.mode, panes) }))
   }, [])
   const toggleSyncOption = useCallback((key: keyof SyncOptions) => {
     setSync((s) => ({ ...s, options: { ...s.options, [key]: !s.options[key] } }))
@@ -762,7 +841,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   // RadiAnt Annotations ▾: F12, Shift+F12, Alt+F12 for every pane; Ctrl+Alt+T for the active pane's image.
   const showDicomTags = useCallback(() => {
     if (mprMode) return
-    const handle = activeSlotId === 'prior' ? priorViewport.current : viewportRefs.current[activeSlotId]
+    const handle = viewportRefs.current[activeSlotId]
     const target = handle?.dicomTagsTarget()
     if (target) setTagsTarget(target)
   }, [mprMode, activeSlotId])
@@ -773,7 +852,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     if (ticBusy.current) return
     ticBusy.current = true
     try {
-      const handles = [...Object.values(viewportRefs.current), priorViewport.current]
+      const handles = slotsRef.current.map((sl) => viewportRefs.current[sl.id])
         .filter((h): h is DicomViewportHandle => Boolean(h))
       const points: TicPoint[] = []
       const seen = new Set<string>()
@@ -869,33 +948,11 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   }
 
   const study = detail.study
-  const priorStudy = priorDetail?.study
-  const interval = priorStudy ? formatInterval(priorStudy.studyDate, study.studyDate) : null
-  const priorSeries = priorDetail?.series?.[priorSeriesIdx]
-  const priorInstance = priorSeries?.instances?.[priorInstanceIdx]
-  const priorViewportInstances = (priorSeries?.instances || []).map((i) => ({
-    sopUid: i.sopInstanceUid,
-    numberOfFrames: i.numberOfFrames,
-    rows: i.rows,
-    columns: i.columns,
-    transferSyntaxUid: i.transferSyntaxUid,
-    imagePositionPatient: i.imagePositionPatient,
-    imageOrientationPatient: i.imageOrientationPatient,
-  }))
-
-
-  const exportSeries = mprMode
-    ? mprSeries
-    : comparing
-      ? (activeSlotId === 'prior' ? priorSeries : compareSeries)
-      : detail.series[activeSeriesIdx]
-  const exportInstance = exportSeries?.instances?.[
-    mprMode
-      ? 0
-      : comparing && activeSlotId === 'prior'
-        ? priorInstanceIdx
-        : (activeSlot?.instanceIdx ?? 0)
-  ] ?? exportSeries?.instances?.[0]
+  // Export, print and the MPR volume follow the active panel's study (RadiAnt).
+  const toolStudy = (mprMode ? mprDetail : activeDetail) ?? detail
+  const exportSeries = mprMode ? mprSeries : activeDetail?.series[activeSeriesIdx]
+  const exportInstance = exportSeries?.instances?.[mprMode ? 0 : (activeSlot?.instanceIdx ?? 0)] ?? exportSeries?.instances?.[0]
+  const railStudies = railStudyOrder([detail, ...(priorDetail && priorId ? [priorDetail] : [])])
 
   return (
     <ViewerToolsSlotContext.Provider value={toolsSlot}>
@@ -1020,8 +1077,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               <ToolButton icon={IconWorklist} label="Worklist" shortcut={shortcutText('file.worklist')} onClick={() => navigate('/worklist')} />
             )}
             <ViewerExportMenu
-              studyId={study.id}
-              patientLabel={study.patientName || study.accessionNumber || study.id}
+              studyId={toolStudy.study.id}
+              patientLabel={toolStudy.study.patientName || toolStudy.study.accessionNumber || toolStudy.study.id}
               seriesInstanceUid={exportSeries?.seriesInstanceUid ?? null}
               sopInstanceUid={exportInstance?.sopInstanceUid ?? null}
               allowDicom={!shareMode}
@@ -1034,7 +1091,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               label="Split screen"
               shortLabel="Layout"
               disabled={mprMode}
-              title={mprMode ? 'Exit MPR to change layout' : comparing ? 'Split screen (Compare uses 1×2; turn Compare off to change)' : 'Split screen'}
+              title={mprMode ? 'Exit MPR to change layout' : 'Split screen'}
               iconOpensMenu
               menu={(): MenuEntry[] => [
                 ...LAYOUT_OPTIONS.map((opt): MenuEntry => ({
@@ -1043,8 +1100,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                   label: opt.title,
                   shortcut: opt.label,
                   checked: effectiveLayout === opt.id,
-                  disabled: comparing && opt.id !== '1x2',
-                  onSelect: () => { if (!comparing) applyLayout(opt.id) },
+                  onSelect: () => applyLayout(opt.id),
                 })),
                 { kind: 'separator' },
                 { kind: 'item', id: 'panel-close', label: 'Close active panel', shortcut: shortcutText('panel.close'), disabled: !panelsEditable || allClosed, onSelect: () => closePanel(activeSlotId) },
@@ -1172,42 +1228,37 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 </div>
               </>
             )}
-            <p className="viewer-series-label">
-              {mprMode
-                ? 'Series → MPR volume'
-                : comparing
-                  ? `Current · ${formatStudyDate(study.studyDate)}`
-                  : slots.length > 1
-                    ? 'Series → active pane'
-                    : 'Series'}
+            {/* RadiAnt series bar: the patient, then each study (older first) with its series. */}
+            <p className="rail-patient">
+              {display.hidePatient ? MASK : (study.patientName || 'Unknown patient').replace(/\^+/g, ' ').trim()}
             </p>
-            <SeriesRail
-              studyUid={study.studyInstanceUid}
-              series={detail.series}
-              activeIdx={mprMode ? mprSeriesIdx : comparing ? compareSeriesIdx : activeSeriesIdx}
-              onSelect={onSeriesSelect}
-              draggable={panelsEditable}
-              tooltip={seriesTooltip}
-            />
-            {comparing && priorDetail && priorStudy && (
-              <>
-                <p className="viewer-series-label prior">
-                  Prior · {formatStudyDate(priorStudy.studyDate)}
-                </p>
-                <SeriesRail
-                  studyUid={priorStudy.studyInstanceUid}
-                  series={priorDetail.series}
-                  activeIdx={priorSeriesIdx}
-                  onSelect={(idx) => { setPriorSeriesIdx(idx); setPriorInstanceIdx(0) }}
-                />
-              </>
-            )}
+            {mprMode && <p className="viewer-series-label">Series → MPR volume</p>}
+            {railStudies.map((d) => {
+              const key = studyKeyOf(d)
+              const shown = mprMode ? ((mprStudyId ?? undefined) === key ? mprSeriesIdx : null)
+                : allClosed ? null
+                  : (activeSlot?.studyId === key ? activeSeriesIdx : null)
+              return (
+                <div key={d.study.id} className="rail-study-block">
+                  <StudyRailHeader detail={d} prior={Boolean(key)} />
+                  <SeriesRail
+                    studyId={key}
+                    studyUid={d.study.studyInstanceUid}
+                    series={d.series}
+                    activeIdx={shown}
+                    onSelect={(idx, newPanel) => onSeriesSelect(idx, newPanel, key)}
+                    draggable={panelsEditable}
+                    tooltip={key ? priorTooltip : currentTooltip}
+                  />
+                </div>
+              )
+            })}
           </aside>
 
           {mprMode && mprSeries ? (
             <MprViewer
-              key={`${study.studyInstanceUid}:${mprSeries.seriesInstanceUid}`}
-              studyUid={study.studyInstanceUid}
+              key={`${toolStudy.study.studyInstanceUid}:${mprSeries.seriesInstanceUid}`}
+              studyUid={toolStudy.study.studyInstanceUid}
               seriesUid={mprSeries.seriesInstanceUid}
               instances={mprSeries.instances.map((i) => ({
                 sopUid: i.sopInstanceUid,
@@ -1215,95 +1266,25 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 imagePositionPatient: i.imagePositionPatient,
                 imageOrientationPatient: i.imageOrientationPatient,
               }))}
-              modality={mprSeries.modality || study.modality}
+              modality={mprSeries.modality || toolStudy.study.modality}
               linkViews={linkViews}
             />
-          ) : comparing && priorStudy ? (
-            <div className={`viewer-panes ${layoutClassName('1x2')}`}>
-              <ViewportPane
-                label={(
-                  <>
-                    <span className="viewer-pane-tag current">Current</span>
-                    {formatStudyDate(study.studyDate)}
-                    {compareSeries?.seriesDescription ? ` · ${compareSeries.seriesDescription}` : ''}
-                  </>
-                )}
-                active={activeSlotId === (slots[0]?.id ?? 'slot-0')}
-                onActivate={() => setActiveSlotId(slots[0]?.id ?? 'slot-0')}
-              >
-                <SlotViewport
-                  detail={detail}
-                  slot={slots[0] ?? { id: 'slot-0', seriesIdx: 0, instanceIdx: 0 }}
-                  active={activeSlotId === (slots[0]?.id ?? 'slot-0')}
-                  showToolbar={activeSlotId === (slots[0]?.id ?? 'slot-0')}
-                  viewportRef={(handle) => {
-                    const sid = slots[0]?.id ?? 'slot-0'
-                    viewportRefs.current[sid] = handle
-                  }}
-                  onInstanceChange={(idx) => setSlotInstance(slots[0]?.id ?? 'slot-0', idx)}
-                  onProgress={(progress) => onSlotProgress(slots[0]?.id ?? 'slot-0', progress)}
-                  persist={persistBase}
-                  onSeriesStep={(step) => stepSeries(slots[0]?.id ?? 'slot-0', step)}
-                  onPrint={openPrint}
-                  onCameraChange={() => onPaneCamera(slots[0]?.id ?? 'slot-0')}
-                  onWindowChange={(w) => onPaneWindow(slots[0]?.id ?? 'slot-0', w)}
-                  onToggleSync={cycleSync}
-                />
-              </ViewportPane>
-              <ViewportPane
-                label={(
-                  <>
-                    <span className="viewer-pane-tag prior">Prior</span>
-                    {formatStudyDate(priorStudy.studyDate)}
-                    {interval ? ` · ${interval}` : ''}
-                    {priorSeries?.seriesDescription ? ` · ${priorSeries.seriesDescription}` : ''}
-                  </>
-                )}
-                active={activeSlotId === 'prior'}
-                onActivate={() => setActiveSlotId('prior')}
-              >
-                {priorSeries && priorInstance ? (
-                  <DicomViewport
-                    ref={priorViewport}
-                    studyUid={priorStudy.studyInstanceUid}
-                    seriesUid={priorSeries.seriesInstanceUid}
-                    instances={priorViewportInstances}
-                    instanceIndex={priorInstanceIdx}
-                    cineRate={priorInstance.cineRate}
-                    frameTime={priorInstance.frameTime}
-                    modality={priorSeries.modality || priorStudy.modality}
-                    seriesDescription={priorSeries.seriesDescription}
-                    onInstanceChange={setPriorInstanceIdx}
-                    onProgress={(progress) => onSlotProgress('prior', progress)}
-                    active={activeSlotId === 'prior'}
-                    showToolbar={activeSlotId === 'prior'}
-                    onSeriesStep={(step) => stepSeries('prior', step)}
-                    onPrint={openPrint}
-                    onCameraChange={() => onPaneCamera('prior')}
-                    onWindowChange={(w) => onPaneWindow('prior', w)}
-                    onToggleSync={cycleSync}
-                  />
-                ) : (
-                  <div className="viewport">
-                    <div className="muted" style={{ color: '#94a3b8' }}>Loading prior…</div>
-                  </div>
-                )}
-              </ViewportPane>
-            </div>
           ) : allClosed ? (
             // Shift+F4: nothing open; a click on a series in the rail opens it (RadiAnt shows a black area).
             <div className="viewer-panes viewer-panes-empty" aria-label="No panel open" />
           ) : (
             <div className={`viewer-panes ${layoutClassName(maximizedId ? '1x1' : effectiveLayout)}`}>
               {slots.map((slot) => {
-                const series = detail.series[slot.seriesIdx]
+                const slotDetail = studyOf(slot)
+                if (!slotDetail) return null
+                const series = slotDetail.series[slot.seriesIdx]
                 const isActive = slot.id === activeSlotId
                 const hidden = Boolean(maximizedId && maximizedId !== slot.id)
                 return (
                   <ViewportPane
                     key={slot.id}
                     title={panelHeaderText(
-                      display.hidePatient ? MASK : study.patientName,
+                      display.hidePatient ? MASK : slotDetail.study.patientName,
                       paneTimes[paneTimeKey(slot)] ?? null,
                       series?.seriesDescription || (series ? `Series ${series.seriesNumber ?? slot.seriesIdx + 1}` : ''),
                     )}
@@ -1314,17 +1295,17 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                     onActivate={() => setActiveSlotId(slot.id)}
                     onToggleMaximize={() => toggleMaximize(slot.id)}
                     onClose={() => closePanel(slot.id)}
-                    onDropSeries={(idx) => dropSeries(slot.id, idx)}
+                    onDropSeries={(idx, sid) => dropSeries(slot.id, idx, sid)}
                   >
                     <SlotViewport
-                      detail={detail}
+                      detail={slotDetail}
                       slot={slot}
                       active={isActive}
                       showToolbar={isActive}
                       viewportRef={(handle) => { viewportRefs.current[slot.id] = handle }}
                       onInstanceChange={(idx) => setSlotInstance(slot.id, idx)}
                       onProgress={(progress) => onSlotProgress(slot.id, progress)}
-                      persist={persistBase}
+                      persist={slot.studyId ? priorPersist : persistBase}
                       onSeriesStep={(step) => stepSeries(slot.id, step)}
                       onPrint={openPrint}
                       onCameraChange={() => onPaneCamera(slot.id)}
@@ -1341,14 +1322,13 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       <PrintPreviewModal
         open={printOpen}
         onClose={() => setPrintOpen(false)}
-        study={study}
+        study={toolStudy.study}
       />
     </ViewerToolsSlotContext.Provider>
   )
 }
 
 function ViewportPane({
-  label,
   title,
   active,
   hidden = false,
@@ -1360,10 +1340,8 @@ function ViewportPane({
   onDropSeries,
   children,
 }: {
-  /** Compare panes keep their Current / Prior label. */
-  label?: ReactNode
   /** RadiAnt panel header: "<patient> - <date time> - <series>", with ☐ and ×. */
-  title?: string
+  title: string
   active: boolean
   hidden?: boolean
   maximized?: boolean
@@ -1371,15 +1349,14 @@ function ViewportPane({
   onActivate: () => void
   onToggleMaximize?: () => void
   onClose?: () => void
-  onDropSeries?: (seriesIdx: number) => void
+  onDropSeries?: (seriesIdx: number, studyId?: string) => void
   children: ReactNode
 }) {
-  const radiant = title !== undefined
   const [dropping, setDropping] = useState(false)
   const accepts = (e: React.DragEvent) => Boolean(onDropSeries) && e.dataTransfer.types.includes(SERIES_DRAG_TYPE)
   return (
     <section
-      className={`viewer-pane ${active ? 'active' : ''}${radiant ? ' radiant' : ''}${dropping ? ' drop-target' : ''}`}
+      className={`viewer-pane radiant ${active ? 'active' : ''}${dropping ? ' drop-target' : ''}`}
       style={hidden ? { display: 'none' } : undefined}
       onMouseDown={onActivate}
       onDragEnter={(e) => { if (accepts(e)) { e.preventDefault(); setDropping(true) } }}
@@ -1389,8 +1366,8 @@ function ViewportPane({
         setDropping(false)
         if (!accepts(e)) return
         e.preventDefault()
-        const idx = Number(e.dataTransfer.getData(SERIES_DRAG_TYPE))
-        if (Number.isInteger(idx)) onDropSeries?.(idx)
+        const dragged = decodeSeriesDrag(e.dataTransfer.getData(SERIES_DRAG_TYPE))
+        if (dragged) onDropSeries?.(dragged.seriesIdx, dragged.studyId)
       }}
       onDoubleClick={(e) => {
         // RadiAnt: double-click on the image or the header maximises / restores (not while drawing).
@@ -1400,39 +1377,35 @@ function ViewportPane({
         onToggleMaximize()
       }}
     >
-      {radiant ? (
-        <header className="viewer-pane-label viewer-pane-header" title={title}>
-          <span className="viewer-pane-title">{title}</span>
-          {canMaximize && (
-            <button
-              type="button"
-              className="viewer-pane-btn"
-              aria-label={maximized ? 'Restore' : 'Maximize'}
-              title={maximized ? 'Restore' : 'Maximize'}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={onToggleMaximize}
-            >
-              {maximized ? (
-                <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="3.5" width="7" height="7" /><path d="M3.5 3.5V1.5h7v7h-2" /></svg>
-              ) : (
-                <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" /></svg>
-              )}
-            </button>
-          )}
+      <header className="viewer-pane-label viewer-pane-header" title={title}>
+        <span className="viewer-pane-title">{title}</span>
+        {canMaximize && (
           <button
             type="button"
             className="viewer-pane-btn"
-            aria-label="Close panel"
-            title="Close panel"
+            aria-label={maximized ? 'Restore' : 'Maximize'}
+            title={maximized ? 'Restore' : 'Maximize'}
             onMouseDown={(e) => e.stopPropagation()}
-            onClick={onClose}
+            onClick={onToggleMaximize}
           >
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" /></svg>
+            {maximized ? (
+              <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="3.5" width="7" height="7" /><path d="M3.5 3.5V1.5h7v7h-2" /></svg>
+            ) : (
+              <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" /></svg>
+            )}
           </button>
-        </header>
-      ) : (
-        <header className="viewer-pane-label">{label}</header>
-      )}
+        )}
+        <button
+          type="button"
+          className="viewer-pane-btn"
+          aria-label="Close panel"
+          title="Close panel"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={onClose}
+        >
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" /></svg>
+        </button>
+      </header>
       {children}
     </section>
   )

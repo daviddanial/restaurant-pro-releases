@@ -9,7 +9,9 @@ export const MAX_PANELS = 6
 
 export type ViewportSlot = {
   id: string
-  /** Index into the current study's series list (ignored when role is prior). */
+  /** Study the panel shows (RadiAnt: any panel, any study of the patient): a prior's id; absent = the current study. */
+  studyId?: string
+  /** Index into that study's series list. */
   seriesIdx: number
   instanceIdx: number
   /** One-off window/level to apply (jump to a key image); `key` changes per request. */
@@ -62,6 +64,8 @@ export function buildSlots(
   return Array.from({ length: n }, (_, i) => {
     const prev = previous[i]
     const fallbackSeries = seriesCount === 0 ? 0 : Math.min(i, maxSeries)
+    // A prior's panel keeps its series (seriesCount is the current study's).
+    if (prev?.studyId) return { id: prev.id, studyId: prev.studyId, seriesIdx: prev.seriesIdx, instanceIdx: prev.instanceIdx }
     return {
       id: prev?.id ?? freshId(i),
       seriesIdx: prev ? Math.min(prev.seriesIdx, maxSeries) : fallbackSeries,
@@ -108,11 +112,54 @@ export function panelHeaderText(patient: string | null | undefined, dateTime: st
 }
 
 /** Ctrl+click in the series rail: the series opens in a new panel, which becomes active. */
-export function addSlot(slots: ViewportSlot[], seriesIdx: number): { slots: ViewportSlot[]; activeId: string } | null {
+export function addSlot(slots: ViewportSlot[], seriesIdx: number, studyId?: string, instanceIdx = 0): { slots: ViewportSlot[]; activeId: string } | null {
   if (slots.length >= MAX_PANELS) return null
   const used = new Set(slots.map((s) => s.id))
   let k = slots.length
   while (used.has(`slot-${k}`)) k++
-  const slot = { id: `slot-${k}`, seriesIdx, instanceIdx: 0 }
+  const slot: ViewportSlot = { id: `slot-${k}`, seriesIdx, instanceIdx, ...(studyId ? { studyId } : {}) }
   return { slots: [...slots, slot], activeId: slot.id }
+}
+
+/**
+ * Compare (Telerad shortcut for what RadiAnt does by hand: Ctrl+click a prior series): current | prior side by
+ * side. The first current panel stays on the left; the prior series goes on the right.
+ */
+export function compareSlots(slots: ViewportSlot[], currentSeriesCount: number, priorId: string, priorSeriesIdx: number, priorInstanceIdx: number): ViewportSlot[] {
+  const left = slots.find((s) => !s.studyId) ?? buildSlots('1x1', currentSeriesCount)[0]
+  const rightId = left.id === 'slot-1' ? 'slot-0' : 'slot-1'
+  return [{ ...left }, { id: rightId, studyId: priorId, seriesIdx: priorSeriesIdx, instanceIdx: priorInstanceIdx }]
+}
+
+/** Compare off: the prior leaves the rail, so its panels close (at least one panel stays). */
+export function dropStudySlots(slots: ViewportSlot[], currentSeriesCount: number): ViewportSlot[] {
+  const rest = slots.filter((s) => !s.studyId)
+  return rest.length ? rest : buildSlots('1x1', currentSeriesCount)
+}
+
+/** Series dragged from the rail: which study and which series. */
+export function encodeSeriesDrag(studyId: string | undefined, seriesIdx: number): string {
+  return `${studyId ?? ''}|${seriesIdx}`
+}
+
+export function decodeSeriesDrag(data: string): { studyId?: string; seriesIdx: number } | null {
+  const m = /^([^|]*)\|(\d+)$/.exec(data)
+  if (!m) return null
+  return { ...(m[1] ? { studyId: m[1] } : {}), seriesIdx: Number(m[2]) }
+}
+
+/** Rail order as RadiAnt: older study first (undated last). */
+export function railStudyOrder<T extends { study: { studyDate: string | null } }>(studies: T[]): T[] {
+  const t = (d: T) => (d.study.studyDate ? new Date(d.study.studyDate).getTime() : Infinity)
+  return [...studies].sort((a, b) => t(a) - t(b))
+}
+
+/** RadiAnt study block line: "CT: 3 series" (one entry per modality). */
+export function studySeriesSummary(series: { modality: string | null }[]): string {
+  const counts = new Map<string, number>()
+  for (const s of series) {
+    const m = (s.modality ?? '').trim() || 'OT'
+    counts.set(m, (counts.get(m) ?? 0) + 1)
+  }
+  return [...counts].map(([m, n]) => `${m}: ${n} series`).join(', ')
 }

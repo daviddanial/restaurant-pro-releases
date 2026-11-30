@@ -655,11 +655,41 @@ button, input, select, textarea {
   color: #64748b;
   margin-top: 0.2rem;
 }
-.viewer-series-label.prior {
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid #1f2937;
-  color: #a78bfa;
+/* RadiAnt series bar: patient, then one block per study (older first): date time, description, "CT: 3 series". */
+.rail-patient {
+  margin: 0;
+  padding: 0.45rem 0.5rem;
+  text-align: center;
+  font-weight: 700;
+  font-size: 0.8125rem;
+  color: #e2e8f0;
+  background: #2a1d22;
+  border: 1px solid #3b2a30;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.rail-study-block {
+  display: grid;
+  gap: 0.5rem;
+}
+.rail-study {
+  display: grid;
+  justify-items: center;
+  gap: 0.1rem;
+  padding: 0.4rem 0.5rem;
+  text-align: center;
+  font-size: 0.75rem;
+  color: #cbd5e1;
+  background: #2a1d22;
+  border: 1px solid #3b2a30;
+  border-radius: 6px;
+}
+.rail-study-date { font-weight: 700; color: #f1f5f9; }
+.rail-study-desc {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Prior comparison */

@@ -6,6 +6,7 @@ import {
   loadSyncSettings,
   manualSliceTarget,
   nextMode,
+  nextUsableMode,
   saveSyncSettings,
   sliceLinked,
   syncModeLabel,
@@ -45,6 +46,22 @@ describe('modes', () => {
     expect(nextMode('auto')).toBe('disabled')
     expect(nextMode('disabled')).toBe('manual')
     expect(nextMode('manual')).toBe('auto')
+  })
+
+  it('F5 skips modes that cannot link the panes (RadiAnt, P07 current | prior: Disabled ↔ Manual)', () => {
+    const same = [axial(10, 2), axial(10, 2)]
+    expect(nextUsableMode('auto', same)).toBe('disabled')
+    expect(nextUsableMode('disabled', same)).toBe('manual')
+    expect(nextUsableMode('manual', same)).toBe('auto')
+
+    const compare = [axial(10, 2), axial(10, 5, 0, { studyUid: 'PRIOR' })]
+    expect(nextUsableMode('manual', compare)).toBe('disabled')
+    expect(nextUsableMode('disabled', compare)).toBe('manual')
+    // A stored Auto shows as Disabled here, so F5 goes to Manual (not to a second Disabled).
+    expect(nextUsableMode('auto', compare)).toBe('manual')
+
+    // Nothing linkable (axial | coronal): stays Disabled.
+    expect(nextUsableMode('auto', [axial(10, 2), coronal(10)])).toBe('disabled')
   })
 
   it('menu text is RadiAnt\'s', () => {
