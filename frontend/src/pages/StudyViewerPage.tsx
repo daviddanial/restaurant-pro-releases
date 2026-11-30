@@ -33,6 +33,9 @@ import { buildWadoUriImageId } from '../cornerstone/initCornerstone'
 import { state as toolsState } from '@cornerstonejs/tools'
 import { SLICE_INTERVAL_WARNING, isSliceIntervalIrregular } from '../sliceInterval'
 import { MessageDialog } from '../components/MessageDialog'
+import { OpenMultipleSeriesDialog } from '../components/OpenMultipleSeriesDialog'
+import { slotsForSeries, type OpenSeriesRow } from '../openMultipleSeries'
+import { lowestImage, splitParts } from '../splitSeries'
 import {
   IconAnnotations,
   IconFullscreen,
@@ -81,6 +84,7 @@ import {
   layoutClassName,
   layoutForCount,
   panelHeaderText,
+  splitSlot,
   type LayoutMode,
   type ViewportSlot,
 } from '../viewportLayout'
@@ -179,6 +183,21 @@ function StudyRailHeader({ detail, prior }: { detail: StudyDetail; prior: boolea
       <span className="rail-study-count">{studySeriesSummary(detail.series)}</span>
     </div>
   )
+}
+
+/** The series a panel shows: the whole series, or the part of it after Split series (Ctrl+F5). */
+function slotSeriesOf(d: StudyDetail | null | undefined, slot: ViewportSlot | undefined): SeriesDto | undefined {
+  const series = slot ? d?.series[slot.seriesIdx] : undefined
+  if (!series || !slot?.part) return series
+  return { ...series, instances: slot.part.map((i) => series.instances[i]).filter(Boolean) }
+}
+
+/** Series date/time as RadiAnt shows it (tooltip, Open multiple series): SeriesDate/Time, else acquisition. */
+async function seriesDateTime(d: StudyDetail, s: SeriesDto): Promise<string> {
+  const first = s.instances[0]
+  if (!first) return ''
+  const ds = await loadDataSet(buildWadoUriImageId(d.study.studyInstanceUid, s.seriesInstanceUid, first.sopInstanceUid)).catch(() => null)
+  return ds ? formatTicTime(dicomDateTime(headerText(ds, '00080021'), headerText(ds, '00080031')) ?? acquisitionDateTime(ds)) : ''
 }
 
 /** Study date as RadiAnt writes it (M/D/YYYY) until the header's time is read. */
@@ -524,14 +543,15 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
    */
   const seriesPosRef = useRef(new Map<string, number>())
 
-  const posKey = (slotId: string, studyId: string | undefined, seriesIdx: number) => `${slotId}|${studyId ?? ''}|${seriesIdx}`
+  const posKey = (slotId: string, studyId: string | undefined, seriesIdx: number, part?: number[]) =>
+    `${slotId}|${studyId ?? ''}|${seriesIdx}${part ? `|p${part[0]}` : ''}`
 
   /** Show a series (of the current study, or of the prior when studyId is given) in a panel. */
   const setSlotSeries = useCallback((slotId: string, seriesIdx: number, studyId?: string) => {
     setSlots((prev) => prev.map((s) => {
       if (s.id !== slotId) return s
-      const { wl: _wl, studyId: _old, ...rest } = s
-      void _wl; void _old
+      const { wl: _wl, studyId: _old, part: _part, ...rest } = s
+      void _wl; void _old; void _part
       return { ...rest, ...(studyId ? { studyId } : {}), seriesIdx, instanceIdx: seriesPosRef.current.get(posKey(slotId, studyId, seriesIdx)) ?? 0 }
     }))
   }, [])
@@ -539,7 +559,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const setSlotInstance = useCallback((slotId: string, instanceIdx: number) => {
     setSlots((prev) => prev.map((s) => {
       if (s.id !== slotId) return s
-      seriesPosRef.current.set(posKey(slotId, s.studyId, s.seriesIdx), instanceIdx)
+      seriesPosRef.current.set(posKey(slotId, s.studyId, s.seriesIdx, s.part), instanceIdx)
       return { ...s, instanceIdx }
     }))
   }, [])
@@ -612,12 +632,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
   /** RadiAnt thumbnail tooltip: patient, study, series, series date/time, then how to open in a new panel. */
   const tooltipFor = useCallback((d: StudyDetail) => async (s: SeriesDto): Promise<string> => {
-    const first = s.instances[0]
-    let when = ''
-    if (first) {
-      const ds = await loadDataSet(buildWadoUriImageId(d.study.studyInstanceUid, s.seriesInstanceUid, first.sopInstanceUid)).catch(() => null)
-      if (ds) when = formatTicTime(dicomDateTime(headerText(ds, '00080021'), headerText(ds, '00080031')) ?? acquisitionDateTime(ds))
-    }
+    const when = await seriesDateTime(d, s)
     const name = display.hidePatient ? MASK : (d.study.patientName ?? '').replace(/\^+/g, ' ').trim()
     return [name, d.study.studyDescription ?? '', s.seriesDescription ?? '', when, '',
       'Hold down Ctrl key and click image to open series in new panel.'].join('\n')
@@ -625,6 +640,54 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const currentTooltip = useMemo(() => (detail ? tooltipFor(detail) : undefined), [detail, tooltipFor])
   const priorTooltip = useMemo(() => (priorDetail ? tooltipFor(priorDetail) : undefined), [priorDetail, tooltipFor])
   const panelsEditable = !mprMode
+
+  // ---------------------------------------------------------------- Open multiple series (RadiAnt F4)
+  const [openSeriesRows, setOpenSeriesRows] = useState<OpenSeriesRow[] | null>(null)
+  const openMultipleSeries = useCallback(() => {
+    if (!detail || mprMode) return
+    const studies = railStudyOrder([detail, ...(priorDetail && priorId ? [priorDetail] : [])])
+    const pairs = studies.flatMap((d) => d.series.map((s, seriesIdx) => ({ d, s, seriesIdx })))
+    const rowOf = ({ d, s, seriesIdx }: (typeof pairs)[number], time: string): OpenSeriesRow => ({
+      ...(d !== detail ? { studyId: d.study.id } : {}),
+      seriesIdx,
+      number: s.seriesNumber != null ? String(s.seriesNumber) : '',
+      time,
+      modality: s.modality ?? '',
+      description: s.seriesDescription ?? '',
+      patient: (d.study.patientName ?? '').replace(/\^+/g, ' ').trim(),
+    })
+    setOpenSeriesRows(pairs.map((p) => rowOf(p, '')))
+    // Series date/time from each series' first image header (as the rail tooltip).
+    void Promise.all(pairs.map((p) => seriesDateTime(p.d, p.s))).then((times) => {
+      setOpenSeriesRows((cur) => (cur ? pairs.map((p, i) => rowOf(p, times[i])) : cur))
+    })
+  }, [detail, priorDetail, priorId, mprMode])
+  /** RadiAnt Split series (Ctrl+F5) on the active panel; rules in splitSeries.ts. */
+  const splitActiveSeries = useCallback(() => {
+    if (mprMode || allClosed) return
+    const slot = slots.find((s) => s.id === activeSlotId)
+    const series = slotSeriesOf(studyOf(slot), slot)
+    if (!slot || !series) return
+    const parts = splitParts(series.instances)
+    // Indices of the part in the series' own instance list (a split panel shows a part already).
+    const toSeries = (p: number[]) => (slot.part ? p.map((i) => slot.part![i]) : p)
+    const r = splitSlot(slots, slot.id, parts.map(toSeries), (k) => lowestImage(series.instances, parts[k]) ?? slot.instanceIdx)
+    if (!r) return
+    setMaximizedId(null)
+    setLayout(layoutForCount(r.slots.length))
+    setSlots(r.slots)
+    setActiveSlotId(r.activeId)
+  }, [mprMode, allClosed, slots, activeSlotId, studyOf])
+  const openChosenSeries = useCallback((chosen: OpenSeriesRow[]) => {
+    setOpenSeriesRows(null)
+    const r = slotsForSeries(chosen, slots)
+    if (!r) return
+    setMaximizedId(null)
+    setAllClosed(false)
+    setLayout(r.layout)
+    setSlots(r.slots)
+    setActiveSlotId(r.activeId)
+  }, [slots])
   const linuxConsoleKeys = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)
     ? 'On Linux Ctrl+Alt+F2 / F3 switch the console; use this menu' : undefined
   const closeAllPanels = useCallback(() => {
@@ -662,7 +725,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       for (const sl of missing()) {
         const imageId = viewportRefs.current[sl.id]?.dicomTagsTarget()?.imageId
         const ds = imageId ? getCachedDataSet(imageId) : null
-        if (ds) found[paneTimeKey(sl)] = formatTicTime(acquisitionDateTime(ds))
+        // No acquisition/content/series time: RadiAnt shows the study date/time.
+        if (ds) found[paneTimeKey(sl)] = formatTicTime(acquisitionDateTime(ds) ?? dicomDateTime(headerText(ds, '00080020'), headerText(ds, '00080030')))
       }
       if (Object.keys(found).length) setPaneTimes((prev) => ({ ...prev, ...found }))
     }, 600)
@@ -684,12 +748,12 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
   /** Geometry of each visible pane (any study). Recomputed only when a pane's series changes. */
   const paneSeriesKey = !detail || mprMode || allClosed ? ''
-    : slots.map((sl) => `${sl.id}:${sl.studyId ?? ''}:${sl.seriesIdx}`).join('|')
+    : slots.map((sl) => `${sl.id}:${sl.studyId ?? ''}:${sl.seriesIdx}:${sl.part ? `${sl.part[0]}+${sl.part.length}` : ''}`).join('|')
   const syncPanes = useMemo((): { id: string; pane: SyncPane }[] => {
     if (!detail || mprMode || allClosed) return []
     return slots.flatMap((sl) => {
       const d = studyOf(sl)
-      const series = d?.series[sl.seriesIdx]
+      const series = slotSeriesOf(d, sl)
       return d && series ? [{ id: sl.id, pane: syncPaneFromSeries(d.study.studyInstanceUid, d.study.modality, series) }] : []
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on series identity, not on scrolling
@@ -885,9 +949,11 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     else if (id === 'annot.hideMeasurements') toggleAnnotationsDisplay('hideMeasurements')
     else if (id === 'annot.dicomTags') showDicomTags()
     else if (id === 'measure.timeIntensity') void startTimeIntensity()
+    else if (id === 'panel.openMultiple') openMultipleSeries()
+    else if (id === 'panel.splitSeries') splitActiveSeries()
     else if (id === 'panel.close') closePanel(activeSlotId)
     else if (id === 'panel.closeAll') closeAllPanels()
-  }, [showDicomTags, startTimeIntensity, closePanel, closeAllPanels, activeSlotId])
+  }, [showDicomTags, startTimeIntensity, openMultipleSeries, splitActiveSeries, closePanel, closeAllPanels, activeSlotId])
   const runAnnotationCommandRef = useRef(runAnnotationCommand)
   runAnnotationCommandRef.current = runAnnotationCommand
   const annotationsMenu = (): MenuEntry[] => ANNOTATIONS_MENU.map((id): MenuEntry => {
@@ -950,7 +1016,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const study = detail.study
   // Export, print and the MPR volume follow the active panel's study (RadiAnt).
   const toolStudy = (mprMode ? mprDetail : activeDetail) ?? detail
-  const exportSeries = mprMode ? mprSeries : activeDetail?.series[activeSeriesIdx]
+  const exportSeries = mprMode ? mprSeries : slotSeriesOf(activeDetail, activeSlot)
   const exportInstance = exportSeries?.instances?.[mprMode ? 0 : (activeSlot?.instanceIdx ?? 0)] ?? exportSeries?.instances?.[0]
   const railStudies = railStudyOrder([detail, ...(priorDetail && priorId ? [priorDetail] : [])])
 
@@ -1103,6 +1169,9 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                   onSelect: () => applyLayout(opt.id),
                 })),
                 { kind: 'separator' },
+                { kind: 'item', id: 'open-multiple', label: 'Open multiple series', shortcut: shortcutText('panel.openMultiple'), disabled: !panelsEditable, onSelect: openMultipleSeries },
+                { kind: 'item', id: 'split-series', label: 'Split series', shortcut: shortcutText('panel.splitSeries'), disabled: !panelsEditable || allClosed, onSelect: splitActiveSeries },
+                { kind: 'separator' },
                 { kind: 'item', id: 'panel-close', label: 'Close active panel', shortcut: shortcutText('panel.close'), disabled: !panelsEditable || allClosed, onSelect: () => closePanel(activeSlotId) },
                 { kind: 'item', id: 'panel-close-all', label: 'Close all panels', shortcut: shortcutText('panel.closeAll'), disabled: !panelsEditable || allClosed, onSelect: closeAllPanels },
                 { kind: 'separator' },
@@ -1195,6 +1264,14 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
           />
         )}
         {tic?.stage === 'curve' && <TicCurveWindow rows={tic.rows} onClose={() => setTic(null)} />}
+        {openSeriesRows && (
+          <OpenMultipleSeriesDialog
+            rows={openSeriesRows}
+            hidePatient={display.hidePatient}
+            onOk={openChosenSeries}
+            onCancel={() => setOpenSeriesRows(null)}
+          />
+        )}
         {tagsTarget && (
           <DicomTagsWindow target={tagsTarget} allowDownload={!shareMode} onClose={() => setTagsTarget(null)} />
         )}
@@ -1441,7 +1518,7 @@ function SlotViewport({
   onToggleSync: () => void
 }) {
   const study = detail.study
-  const series = detail.series[slot.seriesIdx]
+  const series = slotSeriesOf(detail, slot)
   const instance = series?.instances?.[slot.instanceIdx]
   const instances = useMemo(
     () => (series?.instances || []).map((i) => ({

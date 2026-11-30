@@ -13,6 +13,9 @@ export type ViewportSlot = {
   studyId?: string
   /** Index into that study's series list. */
   seriesIdx: number
+  /** Split series (Ctrl+F5): the series' instance indices this panel shows; absent = the whole series. */
+  part?: number[]
+  /** Index into the instances shown (the part's, when split). */
   instanceIdx: number
   /** One-off window/level to apply (jump to a key image); `key` changes per request. */
   wl?: { center: number; width: number; key: string }
@@ -65,10 +68,12 @@ export function buildSlots(
     const prev = previous[i]
     const fallbackSeries = seriesCount === 0 ? 0 : Math.min(i, maxSeries)
     // A prior's panel keeps its series (seriesCount is the current study's).
-    if (prev?.studyId) return { id: prev.id, studyId: prev.studyId, seriesIdx: prev.seriesIdx, instanceIdx: prev.instanceIdx }
+    const part = prev?.part ? { part: prev.part } : {}
+    if (prev?.studyId) return { id: prev.id, studyId: prev.studyId, seriesIdx: prev.seriesIdx, ...part, instanceIdx: prev.instanceIdx }
     return {
       id: prev?.id ?? freshId(i),
       seriesIdx: prev ? Math.min(prev.seriesIdx, maxSeries) : fallbackSeries,
+      ...part,
       instanceIdx: prev?.instanceIdx ?? 0,
     }
   })
@@ -162,4 +167,41 @@ export function studySeriesSummary(series: { modality: string | null }[]): strin
     counts.set(m, (counts.get(m) ?? 0) + 1)
   }
   return [...counts].map(([m, n]) => `${m}: ${n} series`).join(', ')
+}
+
+/**
+ * Split series (RadiAnt Ctrl+F5): part 1 replaces the active panel where it is, the other parts are added after
+ * the last panel (Telerad stops at MAX_PANELS), and the last part is active. One part: the panel keeps the whole
+ * series (or part) and only moves to `start(0)`. `start(k)` = image of part k to show.
+ */
+export function splitSlot(
+  slots: ViewportSlot[],
+  activeId: string,
+  parts: number[][],
+  start: (k: number) => number,
+): { slots: ViewportSlot[]; activeId: string } | null {
+  const i = slots.findIndex((s) => s.id === activeId)
+  if (i < 0 || !parts.length) return null
+  const base = slots[i]
+  const { part: _p, wl: _w, ...plain } = base
+  void _p; void _w
+  if (parts.length === 1) {
+    const { wl: _w1, ...same } = base
+    void _w1
+    return { slots: slots.map((s, k) => (k === i ? { ...same, instanceIdx: start(0) } : s)), activeId }
+  }
+  const used = new Set(slots.map((s) => s.id))
+  const freshId = () => {
+    let k = 0
+    while (used.has(`slot-${k}`)) k++
+    used.add(`slot-${k}`)
+    return `slot-${k}`
+  }
+  const next = slots.map((s, k) => (k === i ? { ...plain, part: parts[0], instanceIdx: start(0) } : s))
+  const room = MAX_PANELS - next.length
+  const extra = parts.slice(1, 1 + Math.max(0, room)).map((part, k): ViewportSlot => ({
+    ...plain, id: freshId(), part, instanceIdx: start(k + 1),
+  }))
+  const all = [...next, ...extra]
+  return { slots: all, activeId: extra.length ? extra[extra.length - 1].id : base.id }
 }
