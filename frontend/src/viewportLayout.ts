@@ -13,6 +13,8 @@ export type ViewportSlot = {
   studyId?: string
   /** Index into that study's series list. */
   seriesIdx: number
+  /** RadiAnt in-panel reformat (Ctrl+Alt+1 / 2): coronal or sagittal; absent = the original images (Axial). */
+  plane?: 'coronal' | 'sagittal'
   /** Split series (Ctrl+F5): the series' instance indices this panel shows; absent = the whole series. */
   part?: number[]
   /** Index into the instances shown (the part's, when split). */
@@ -68,7 +70,7 @@ export function buildSlots(
     const prev = previous[i]
     const fallbackSeries = seriesCount === 0 ? 0 : Math.min(i, maxSeries)
     // A prior's panel keeps its series (seriesCount is the current study's).
-    const part = prev?.part ? { part: prev.part } : {}
+    const part = { ...(prev?.part ? { part: prev.part } : {}), ...(prev?.plane ? { plane: prev.plane } : {}) }
     if (prev?.studyId) return { id: prev.id, studyId: prev.studyId, seriesIdx: prev.seriesIdx, ...part, instanceIdx: prev.instanceIdx }
     return {
       id: prev?.id ?? freshId(i),

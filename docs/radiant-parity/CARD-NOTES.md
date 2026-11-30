@@ -463,3 +463,32 @@ Split study uploaded to local Telerad: TWO STACKS 70/70 | 50/50 (img 70, img 120
 RadiAnt with b0/b500/b1000 burned labels; TWO ORIENT 50/50 | 1/30; TWO PHASES 60/60 | 40/40; NORMAL 1/60 → 60/60;
 Ctrl+F5 on a part: no change; rail click on the b500 panel → 1/60 there only. Real keys in Chrome (Linux): Ctrl+F5
 split the active panel and did not reload the page; F4 opened the dialog, Esc closed it.
+
+## Card 6 (part) — In-panel reformat: Ctrl+Alt+1 Coronal, Ctrl+Alt+2 Sagittal, Ctrl+Alt+3 Axial (done, FR-VW-036), 2026-11-30
+
+RadiAnt 2026.1 on P04 Liver_Delay (512 rows × 732 columns, 0.457 mm pixels, 239 slices):
+- MPR button ▾: 3D MPR │ Coronal Ctrl+Alt+1 · Sagittal Ctrl+Alt+2 · ✓ Axial Ctrl+Alt+3 (tick = plane of the active panel).
+- Ctrl+Alt+1: the active panel turns coronal in place ("Creating MPR series…" in the status bar), opens on 257/512
+  (one slice per pixel row, slice floor(N/2)+1), S at the top, "T: 0.5mm", window unchanged; header unchanged.
+- Ctrl+Alt+2: sagittal, 367/732 (one slice per column). Ctrl+Alt+3: back to the original images at image 1 (from
+  61/239 → 1/239).
+- F2 does nothing on a reformatted panel (the MIP/MinIP/Avg + thickness part of the card is the 3D MPR window's,
+  which Telerad already has). A Topogram (1 image) greys the MPR button (with cine and 3D).
+
+Telerad: a reformatted panel is a Cornerstone volume view (`ReformatViewport`) sliced along the volume's own rows /
+columns, so the tilted P04 gives 512 / 732 slices like RadiAnt (room axes gave 533 / 764). Opens on floor(N/2)+1;
+overlay WL/WW (same conversion as the stack panels), "n / N", "T: 0.5mm", orientation letters measured on screen;
+F12 hides them. Wheel down = next slice, Ctrl+wheel zooms; ↑ ↓ PageUp PageDown (10) Home End; mouse buttons follow
+the shared RadiAnt bindings (Browse, Window, Pan, Zoom; Ctrl+left = window), with Browse/Window/Pan/Zoom buttons in
+the toolbar. A rail click shows the clicked series' normal images. Split series is off on a reformatted panel.
+
+Not on a reformatted panel yet (they stay on the original images): measurements (RadiAnt allows them, keeps none),
+key images, export of the reformatted image, DICOM tags, sync and time-intensity. Telerad's stack panels show no
+orientation letters (RadiAnt does) — a separate gap. Not checked in RadiAnt (trial ended): which end is Im 1.
+Reference lines from the MPR window (card 6.5) need the floating MPR window (card 6.1).
+
+Browser (P04, Liver_Delay | Liver_Delay): Ctrl+Alt+1 on the right panel → 257/512, WL 90 / WW 190, T: 0.5mm, S I R L;
+left panel unchanged; Ctrl+Alt+2 → 367/732, S I A P; Ctrl+Alt+3 → 1/239; MPR ▾ ticks Coronal; ↓ 258, PageDown 268,
+Home 1, End 512; wheel 257 → 260 → 258; Ctrl+wheel no scroll; middle drag WW 190 → 670; Browse drag down 257 → 297;
+F12 hides the overlay; maximise / restore / close; rail click → normal images; Topogram → MPR button grey and
+Ctrl+Alt+1 does nothing; two full cycles with no console error or WebGL warning.

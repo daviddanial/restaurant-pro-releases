@@ -45,6 +45,9 @@ export type ShortcutId =
   | 'measure.timeIntensity'
   // Split screen ▾ (panels)
   | 'panel.openMultiple'
+  | 'mpr.coronal'
+  | 'mpr.sagittal'
+  | 'mpr.axial'
   | 'panel.splitSeries'
   | 'panel.close'
   | 'panel.closeAll'
@@ -207,6 +210,9 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
 
   { id: 'measure.timeIntensity', label: 'Generate time-intensity curve', combos: [k('KeyE', ctrlShift)], group: 'Edit measurements' },
   { id: 'panel.openMultiple', label: 'Open multiple series', combos: [k('F4')], group: 'Images and series' },
+  { id: 'mpr.coronal', label: 'Coronal', combos: [k('Digit1', { ctrl: true, alt: true }), k('Numpad1', { ctrl: true, alt: true })], group: 'Images and series' },
+  { id: 'mpr.sagittal', label: 'Sagittal', combos: [k('Digit2', { ctrl: true, alt: true }), k('Numpad2', { ctrl: true, alt: true })], group: 'Images and series' },
+  { id: 'mpr.axial', label: 'Axial', combos: [k('Digit3', { ctrl: true, alt: true }), k('Numpad3', { ctrl: true, alt: true })], group: 'Images and series' },
   { id: 'panel.splitSeries', label: 'Split series', combos: [k('F5', ctrl)], group: 'Images and series' },
   { id: 'panel.close', label: 'Close active panel', combos: [k('F4', ctrl)], group: 'Images and series' },
   { id: 'panel.closeAll', label: 'Close all panels', combos: [k('F4', { shift: true })], group: 'Images and series' },
@@ -250,7 +256,7 @@ export const BROWSE_MENU: readonly (ShortcutId | '-')[] = [
 export const PAGE_COMMANDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>([
   'file.worklist', 'file.export', 'view.fullscreen',
   'annot.toggle', 'annot.hidePatient', 'annot.hideMeasurements', 'annot.dicomTags',
-  'measure.timeIntensity', 'panel.openMultiple', 'panel.splitSeries', 'panel.close', 'panel.closeAll',
+  'measure.timeIntensity', 'panel.openMultiple', 'panel.splitSeries', 'mpr.coronal', 'mpr.sagittal', 'mpr.axial', 'panel.close', 'panel.closeAll',
   'view.seriesBar', 'view.toolbar', 'view.distractionFree',
 ])
 

@@ -36,6 +36,8 @@ import { MessageDialog } from '../components/MessageDialog'
 import { OpenMultipleSeriesDialog } from '../components/OpenMultipleSeriesDialog'
 import { slotsForSeries, type OpenSeriesRow } from '../openMultipleSeries'
 import { lowestImage, splitParts } from '../splitSeries'
+import { canReformat, type ReformatPlane } from '../reformat'
+import { ReformatViewport } from '../components/ReformatViewport'
 import {
   IconAnnotations,
   IconFullscreen,
@@ -550,8 +552,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const setSlotSeries = useCallback((slotId: string, seriesIdx: number, studyId?: string) => {
     setSlots((prev) => prev.map((s) => {
       if (s.id !== slotId) return s
-      const { wl: _wl, studyId: _old, part: _part, ...rest } = s
-      void _wl; void _old; void _part
+      const { wl: _wl, studyId: _old, part: _part, plane: _plane, ...rest } = s
+      void _wl; void _old; void _part; void _plane
       return { ...rest, ...(studyId ? { studyId } : {}), seriesIdx, instanceIdx: seriesPosRef.current.get(posKey(slotId, studyId, seriesIdx)) ?? 0 }
     }))
   }, [])
@@ -667,7 +669,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     if (mprMode || allClosed) return
     const slot = slots.find((s) => s.id === activeSlotId)
     const series = slotSeriesOf(studyOf(slot), slot)
-    if (!slot || !series) return
+    if (!slot || !series || slot.plane) return
     const parts = splitParts(series.instances)
     // Indices of the part in the series' own instance list (a split panel shows a part already).
     const toSeries = (p: number[]) => (slot.part ? p.map((i) => slot.part![i]) : p)
@@ -678,6 +680,24 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     setSlots(r.slots)
     setActiveSlotId(r.activeId)
   }, [mprMode, allClosed, slots, activeSlotId, studyOf])
+  /**
+   * RadiAnt MPR ▾ Coronal (Ctrl+Alt+1) / Sagittal (Ctrl+Alt+2) / Axial (Ctrl+Alt+3) on the active panel only.
+   * Axial goes back to the original images at image 1 (as RadiAnt).
+   */
+  const activeCanReformat = useMemo(() => {
+    const series = slotSeriesOf(activeDetail, activeSlot)
+    return Boolean(series && canReformat(series.instances))
+  }, [activeDetail, activeSlot])
+  const setActivePlane = useCallback((plane: ReformatPlane | null) => {
+    if (mprMode || allClosed || !activeCanReformat) return
+    setSlots((prev) => prev.map((s) => {
+      if (s.id !== activeSlotId) return s
+      const { plane: _old, wl: _wl, ...rest } = s
+      void _old; void _wl
+      if (!plane) return _old ? { ...rest, instanceIdx: 0 } : s
+      return { ...rest, plane }
+    }))
+  }, [mprMode, allClosed, activeCanReformat, activeSlotId])
   const openChosenSeries = useCallback((chosen: OpenSeriesRow[]) => {
     setOpenSeriesRows(null)
     const r = slotsForSeries(chosen, slots)
@@ -748,10 +768,11 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
   /** Geometry of each visible pane (any study). Recomputed only when a pane's series changes. */
   const paneSeriesKey = !detail || mprMode || allClosed ? ''
-    : slots.map((sl) => `${sl.id}:${sl.studyId ?? ''}:${sl.seriesIdx}:${sl.part ? `${sl.part[0]}+${sl.part.length}` : ''}`).join('|')
+    : slots.map((sl) => `${sl.id}:${sl.studyId ?? ''}:${sl.seriesIdx}:${sl.part ? `${sl.part[0]}+${sl.part.length}` : ''}:${sl.plane ?? ''}`).join('|')
   const syncPanes = useMemo((): { id: string; pane: SyncPane }[] => {
     if (!detail || mprMode || allClosed) return []
-    return slots.flatMap((sl) => {
+    // A reformatted panel (coronal / sagittal) has no stack geometry: it does not take part in sync.
+    return slots.filter((sl) => !sl.plane).flatMap((sl) => {
       const d = studyOf(sl)
       const series = slotSeriesOf(d, sl)
       return d && series ? [{ id: sl.id, pane: syncPaneFromSeries(d.study.studyInstanceUid, d.study.modality, series) }] : []
@@ -951,9 +972,12 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     else if (id === 'measure.timeIntensity') void startTimeIntensity()
     else if (id === 'panel.openMultiple') openMultipleSeries()
     else if (id === 'panel.splitSeries') splitActiveSeries()
+    else if (id === 'mpr.coronal') setActivePlane('coronal')
+    else if (id === 'mpr.sagittal') setActivePlane('sagittal')
+    else if (id === 'mpr.axial') setActivePlane(null)
     else if (id === 'panel.close') closePanel(activeSlotId)
     else if (id === 'panel.closeAll') closeAllPanels()
-  }, [showDicomTags, startTimeIntensity, openMultipleSeries, splitActiveSeries, closePanel, closeAllPanels, activeSlotId])
+  }, [showDicomTags, startTimeIntensity, openMultipleSeries, splitActiveSeries, setActivePlane, closePanel, closeAllPanels, activeSlotId])
   const runAnnotationCommandRef = useRef(runAnnotationCommand)
   runAnnotationCommandRef.current = runAnnotationCommand
   const annotationsMenu = (): MenuEntry[] => ANNOTATIONS_MENU.map((id): MenuEntry => {
@@ -1220,7 +1244,21 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 label="Multiplanar Reconstructions"
                 shortLabel="MPR"
                 pressed={mprMode}
+                // RadiAnt greys the button for a series that is not a volume (e.g. a Topogram).
+                disabled={!mprMode && !activeCanReformat}
                 onClick={() => (mprMode ? exitMpr() : enterMpr())}
+                menu={(): MenuEntry[] => {
+                  const plane = activeSlot?.plane ?? null
+                  const off = mprMode || allClosed || !activeCanReformat
+                  return [
+                    { kind: 'item', id: 'mpr-3d', label: '3D MPR', checked: mprMode, onSelect: () => (mprMode ? exitMpr() : enterMpr()) },
+                    { kind: 'separator' },
+                    { kind: 'item', id: 'mpr-coronal', label: 'Coronal', shortcut: shortcutText('mpr.coronal'), checked: !off && plane === 'coronal', disabled: off, onSelect: () => setActivePlane('coronal') },
+                    { kind: 'item', id: 'mpr-sagittal', label: 'Sagittal', shortcut: shortcutText('mpr.sagittal'), checked: !off && plane === 'sagittal', disabled: off, onSelect: () => setActivePlane('sagittal') },
+                    { kind: 'item', id: 'mpr-axial', label: 'Axial', shortcut: shortcutText('mpr.axial'), checked: !off && !plane, disabled: off, onSelect: () => setActivePlane(null) },
+                  ]
+                }}
+                menuLabel="Multiplanar Reconstructions"
               />
             )}
             <ToolbarSeparator />
@@ -1538,6 +1576,20 @@ function SlotViewport({
       <div className="viewport">
         <div className="muted" style={{ color: '#94a3b8' }}>No frame available</div>
       </div>
+    )
+  }
+
+  if (slot.plane) {
+    return (
+      <ReformatViewport
+        key={slot.plane}
+        studyUid={study.studyInstanceUid}
+        seriesUid={series.seriesInstanceUid}
+        instances={instances}
+        plane={slot.plane}
+        active={active}
+        showToolbar={showToolbar}
+      />
     )
   }
 
