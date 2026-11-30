@@ -1589,6 +1589,7 @@ function SlotViewport({
         plane={slot.plane}
         active={active}
         showToolbar={showToolbar}
+        onSeriesStep={onSeriesStep}
       />
     )
   }

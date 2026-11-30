@@ -23,7 +23,7 @@ import { ToolButton } from './ToolButton'
 import { IconPan, IconStackScroll, IconWindowLevel, IconZoom } from '../icons'
 import { ViewerToolsSlotContext } from '../viewerToolsSlot'
 import { isPopupMenuOpen } from './PopupMenu'
-import { findShortcut, getShortcut, shortcutText } from '../viewerShortcuts'
+import { findShortcut, getShortcut, shortcutText, type SeriesStep } from '../viewerShortcuts'
 import {
   assignTool,
   getMouseState,
@@ -45,17 +45,20 @@ const ZOOM_STEP = 1.25
  * RadiAnt 2026.1 does it (P04, 2026-11-30): the panel shows the series as coronal / sagittal slices, one per pixel
  * row / column (Liver_Delay 512 × 732 → 512 coronal, 732 sagittal), opening on the middle slice; the header stays.
  *
- * Telerad: one Cornerstone volume viewport. Wheel / ↑ ↓ / PageUp PageDown (10) / Home End scroll; the mouse buttons
+ * Telerad: one Cornerstone volume viewport. Wheel / ↑ ↓ / PageUp PageDown (10) scroll; ← → Home End change the
+ * series (and leave the reformat), as RadiAnt; the mouse buttons
  * follow the shared RadiAnt bindings for Browse, Window, Pan and Zoom (Ctrl+left = window). Measurements, key images,
  * export and sync stay on the original images (Axial).
  */
-export function ReformatViewport({ studyUid, seriesUid, instances, plane, active, showToolbar }: {
+export function ReformatViewport({ studyUid, seriesUid, instances, plane, active, showToolbar, onSeriesStep }: {
   studyUid: string
   seriesUid: string
   instances: MprInstance[]
   plane: ReformatPlane
   active: boolean
   showToolbar: boolean
+  /** ← → Home End: previous / next / first / last series, which also leaves the reformat (RadiAnt). */
+  onSeriesStep?: (step: SeriesStep) => void
 }) {
   const reactId = useId().replace(/:/g, '')
   const engineId = `telerad-reformat-re-${reactId}`
@@ -234,15 +237,6 @@ export function ReformatViewport({ studyUid, seriesUid, instances, plane, active
     if (!vp) return
     try { utilities.scroll(vp as never, { delta }) } catch { /* ignore */ }
   }, [getViewport])
-  const scrollTo = useCallback((end: 'first' | 'last') => {
-    const vp = getViewport()
-    if (!vp) return
-    try {
-      const n = vp.getNumberOfSlices()
-      const i = vp.getSliceIndex()
-      utilities.scroll(vp as never, { delta: end === 'first' ? -i : n - 1 - i })
-    } catch { /* ignore */ }
-  }, [getViewport])
 
   // Wheel as the stack panels: down = next slice (one per notch), Ctrl+wheel zooms (RadiAnt).
   useEffect(() => {
@@ -271,24 +265,26 @@ export function ReformatViewport({ studyUid, seriesUid, instances, plane, active
     return () => el.removeEventListener('wheel', onWheel)
   }, [ready, getViewport, scrollBy])
 
-  // ↑ ↓ PageUp PageDown Home End in the active panel (RadiAnt keys).
+  // ↑ ↓ PageUp PageDown in the active panel; ← → Home End change the series (RadiAnt keys).
+  const seriesStepRef = useRef(onSeriesStep)
+  seriesStepRef.current = onSeriesStep
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
       if (isPopupMenuOpen() || document.querySelector('[aria-modal="true"]')) return
-      if (!e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'Home' || e.code === 'End')) {
-        e.preventDefault(); scrollTo(e.code === 'Home' ? 'first' : 'last'); return
-      }
       const sc = findShortcut(e)
+      const series: SeriesStep | null = sc?.id === 'nav.prevSeries' ? 'prev' : sc?.id === 'nav.nextSeries' ? 'next'
+        : sc?.id === 'nav.firstSeries' ? 'first' : sc?.id === 'nav.lastSeries' ? 'last' : null
+      if (series) { e.preventDefault(); seriesStepRef.current?.(series); return }
       const step = sc?.id === 'nav.prevImage' ? -1 : sc?.id === 'nav.nextImage' ? 1
         : sc?.id === 'nav.skipBack' ? -10 : sc?.id === 'nav.skipForward' ? 10 : 0
       if (step) { e.preventDefault(); scrollBy(step) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [active, scrollBy, scrollTo])
+  }, [active, scrollBy])
 
   const toolButton = (tool: DragTool, icon: typeof IconPan, id: 'tool.browse' | 'tool.wwwc' | 'tool.pan' | 'tool.zoom', short: string) => (
     <ToolButton
