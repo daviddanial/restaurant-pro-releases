@@ -39,6 +39,15 @@ describe('3D VR Scalpel (RadiAnt)', () => {
     expect(activeCuts(h)).toHaveLength(1)
   })
 
+  it('a 3D snapshot brings its cuts back as one step', () => {
+    const a = cut('inside')
+    let h = pushStep(EMPTY_HISTORY, { kind: 'restore', cuts: [a] })
+    expect(activeCuts(h)).toEqual([a])
+    h = pushStep(h, { kind: 'cut', cut: cut('outside') })
+    expect(activeCuts(h)).toHaveLength(2)
+    expect(activeCuts(undo(undo(h)))).toHaveLength(0)
+  })
+
   it('Clear history keeps the volume as it is, with nothing to undo', () => {
     const h = clearHistory(pushStep(EMPTY_HISTORY, { kind: 'cut', cut: cut('outside') }))
     expect(activeCuts(h)).toHaveLength(1)

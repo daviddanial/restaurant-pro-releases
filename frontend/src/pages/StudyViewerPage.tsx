@@ -76,6 +76,7 @@ import { resolveImageSource, type ImageSource } from '../imageSource'
 import { pickDefaultMprSeriesIdx } from '../mprEligibility'
 import { defaultPrior, formatStudyDate, matchPriorSeries } from '../priors'
 import type { SeriesDto, StudyDetail, StudyListItem } from '../types'
+import type { LayoutTile } from '../viewerCapture'
 import {
   LAYOUT_OPTIONS,
   buildSlots,
@@ -237,6 +238,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const mprKeyRef = useRef(0)
   const [mprLimit, setMprLimit] = useState(false)
   const [printOpen, setPrintOpen] = useState(false)
+  /** Print from a 3D VR window (Ctrl+P there): the preview shows that 3D image. */
+  const [printVr, setPrintVr] = useState<{ study: StudyListItem; tiles: LayoutTile[] } | null>(null)
 
   const [priors, setPriors] = useState<StudyListItem[]>([])
   const [priorId, setPriorId] = useState<string | null>(null)
@@ -1420,10 +1423,11 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
         const series = d?.series[w.seriesIdx]
         if (!d || !series) return null
         const minimized = mprWindows.slice(0, n).length
+        const winTitle = mprWindowTitle(display.hidePatient ? MASK : d.study.patientName ?? '', w.time, series.seriesDescription || `Series ${series.seriesNumber ?? w.seriesIdx + 1}`, w.kind === 'vr' ? '3D VR' : '3D MPR')
         return (
           <MprWindow
             key={w.key}
-            title={mprWindowTitle(display.hidePatient ? MASK : d.study.patientName ?? '', w.time, series.seriesDescription || `Series ${series.seriesNumber ?? w.seriesIdx + 1}`, w.kind === 'vr' ? '3D VR' : '3D MPR')}
+            title={winTitle}
             size={w.kind === 'vr' ? VR_WINDOW_SIZE : undefined}
             index={n}
             // 51–53 by focus order: below the tags / curve windows (55), menus (60) and dialogs (70).
@@ -1442,6 +1446,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                   imagePositionPatient: i.imagePositionPatient,
                   imageOrientationPatient: i.imageOrientationPatient,
                 }))}
+                title={winTitle}
+                onPrint={(canvas) => setPrintVr({ study: d.study, tiles: [{ label: winTitle, canvas }] })}
               />
             ) : (
             <MprViewer
@@ -1471,6 +1477,9 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
         onClose={() => setPrintOpen(false)}
         study={toolStudy.study}
       />
+      {printVr && (
+        <PrintPreviewModal open onClose={() => setPrintVr(null)} study={printVr.study} tiles={printVr.tiles} />
+      )}
     </ViewerToolsSlotContext.Provider>
   )
 }

@@ -705,3 +705,31 @@ Browser (P04 Liver_Delay): area and bar as RadiAnt; Del → hole matching the dr
 through the whole depth; Ctrl+Z → whole; Enter → only the area's part (as RadiAnt); Ctrl+R → whole at 0.0°; Ctrl+Z →
 the cut back, Ctrl+Y; cut shown with MIP B/W too; Esc clears the area; no console errors. Found and fixed: dropping
 the copy left its slice images cached ("imageId already in cache" on the next cut).
+
+## Card 8.6 — 3D VR window: Save ▾, Print, 3D snapshots (done, FR-VW-042), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay (3D VR window):
+- Save ▾ (the icon itself = Save image): Save image Ctrl+E · Export movie ▸ │ Copy to clipboard Ctrl+C │ Save 3D model
+  as STL. Ctrl+E asks for a folder, then writes "3D_VR_-_ANON_P04_-_3_15_2026_11_18_31_AM_-_Liver_Delay_2.00_Br40_S5_ax_0000.jpg"
+  — the window title with spaces, slashes and colons as "_", and a counter — 640 × 442 (the 3D view as on screen,
+  overlay text and cube included). The card's "3D-CT HEAD-20261128-143005.jpg" is not RadiAnt's name.
+- 3D snapshots ▾: 3D snapshots F3 │ Take snapshot K · Next ] · Previous [ (grey without snapshots) │ Load Ctrl+F3 ·
+  Save Shift+F3 (grey without snapshots). F3 opens a small "3D snapshots" window: list 1, 2, … (current highlighted;
+  click = go there), Movie settings, Add, Delete, Load, Save.
+- A snapshot brings back the view (angles, zoom), the preset and window, and the cuts. After taking 1 (left) and 2
+  (front): [ → 1, [ → 2; after 3, ] → 1.
+- Save suggests "ANON_P04_-_3_15_2026_11_18_31_AM_-_Liver_Delay_2.00_Br40_S5_ax-3D-snapshot", type "3D snapshots"
+  (.rdv3d, RadiAnt's own binary format with the study / series UIDs).
+
+Telerad (`vrSnapshots.ts`, `VrViewer`): the same menus, keys and list window. Save image downloads the JPEG with
+RadiAnt's name (the browser asks for no folder); Copy to clipboard puts a PNG on the clipboard; Print opens Telerad's
+print preview with the 3D image (Ctrl+P does not open the browser's print dialog). Snapshots keep the camera, preset,
+window and cuts (a snapshot's cuts come back as one undoable step); the snapshot file is Telerad's own JSON
+("…-3D-snapshot.json", masks as run lengths), refused for another series. Export movie (card 8.8) and Save 3D model
+as STL (card 8.11) are greyed. Not built: "Add to report as key image" from the card — not in RadiAnt's menu.
+
+Browser (P04 Liver_Delay): Ctrl+E → the RadiAnt file name, JPEG 638 × 411 = the view, with overlay and cube; a real
+Ctrl+C → PNG written to the clipboard; Ctrl+P → print preview with the 3D image; Right view + Bones B/W + K, then front
++ Angio, [ → L-R −90.0°, WL 800 WW 1200; three snapshots, ] 1 → 2 → 3 → 1; snapshot 2 comes back zoomed with its cut;
+Shift+F3 → "ANON_…-3D-snapshot.json" (3 KB); window closed and reopened, Load → 1, 2, 3, ] → L-R −90.0° Bones B/W;
+no console errors.
