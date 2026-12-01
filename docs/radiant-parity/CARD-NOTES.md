@@ -733,3 +733,26 @@ Ctrl+C → PNG written to the clipboard; Ctrl+P → print preview with the 3D im
 + Angio, [ → L-R −90.0°, WL 800 WW 1200; three snapshots, ] 1 → 2 → 3 → 1; snapshot 2 comes back zoomed with its cut;
 Shift+F3 → "ANON_…-3D-snapshot.json" (3 KB); window closed and reopened, Load → 1, 2, 3, ] → L-R −90.0° Bones B/W;
 no console errors.
+
+## Card "3D measurements: length (drag) and arrow" (done, FR-VW-042), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay (3D VR window):
+- Measurements and tools ▾: Length L · Arrow Y. Press – drag – release draws; two single clicks draw nothing.
+- Length: green line, red + at the start, yellow + at the end, the value in yellow on a dark-red box at the end
+  ("17.47 cm" across the iliac crests). Arrow: green line, small head at the release point; selected: yellow dots at
+  both ends.
+- Zoom (Z) and Adjust window keep the measurements (the line zooms with the view, the value stays 17.47 cm).
+- **Turning the view removes them all**: after a 3D rotate of 9.5°, and after the views 1 / 3, nothing was left. The
+  card's "Rotating 30° keeps the line on the bone" is not RadiAnt.
+
+Telerad (`vrMeasure.ts`, `VrViewer`): the same tools, keys, look and behaviour. The ends are 3D points on the visible
+surface under the mouse — the first point along the viewing ray where the preset's opacity curve (at the current
+window) reaches 0.15, in the cut volume when there are cuts; MIP: the brightest point on the ray — so the value is
+the 3D distance. Zoom / pan / window keep the measurements; 3D rotate, Roll, the views, Reset remove them. A click on a
+measurement selects it; Delete removes it. Measurements are drawn into Save image / Copy / Print.
+
+Browser (P04 Liver_Delay): two clicks → nothing; the ends sit on the visible edge (voxels 2 mm in front 80 / −3 HU,
+at the end 202 / 179, 2 mm behind 463 / 431); the 3D length is longer than the flat on-screen distance where the ends
+are at different depths (6.06 vs 4.51 cm, depth difference 4.1 cm); wheel zoom → line 191 → 239 px, value kept; window
+→ kept; 3D rotate, view 3, Roll −29° → removed; Delete → removed; MIP B/W → the end on the brightest voxel of the ray
+(858 = the ray maximum); Save image shows the line and value.

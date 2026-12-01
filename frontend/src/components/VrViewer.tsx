@@ -48,8 +48,10 @@ import {
   type SnapshotCamera, type VrSnapshot,
 } from '../vrSnapshots'
 import { canvasToBlob, downloadBlob } from '../viewerCapture'
+import { SURFACE_OPACITY, distToSegment, distanceMm, lengthLabel, opacityAt, pickOnRay, viewTurned } from '../vrMeasure'
 
-type LeftTool = 'rotate3d' | 'roll' | 'pan' | 'zoom' | 'window' | 'scalpel'
+type LeftTool = 'rotate3d' | 'roll' | 'pan' | 'zoom' | 'window' | 'scalpel' | 'length' | 'arrow'
+type Measure = { id: number; kind: 'length' | 'arrow'; a: V3; b: V3 }
 /** One wheel step (as Ctrl+wheel in the panels). */
 const WHEEL_ZOOM = 1.25
 /** Drop a cut copy: the volume and its slice images. */
@@ -378,6 +380,58 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
   /** Restore volume (Ctrl+Alt+0) — also part of Reset scene; a step of the history, as RadiAnt. */
   const restoreVolume = () => setHistory((h) => (activeCuts(h).length ? pushStep(h, { kind: 'restore' }) : h))
 
+  // ── Measurements and tools: Length (L), Arrow (Y) ──────────────────────────────────────────────────────────
+  const [measures, setMeasures] = useState<Measure[]>([])
+  const [selected, setSelected] = useState<number | null>(null)
+  const [drawing, setDrawing] = useState<{ kind: 'length' | 'arrow'; a: [number, number]; b: [number, number] } | null>(null)
+  const orientRef = useRef<{ dir: V3; up: V3 } | null>(null)
+  const measureIdRef = useRef(1)
+  const toCanvas = (p: V3): [number, number] | null => {
+    const v = getViewport()
+    return v ? (v.worldToCanvas(p as Types.Point3) as unknown as [number, number]) : null
+  }
+  /** The point on the visible surface under a canvas position (MIP: the brightest point on the ray). */
+  const pickSurface = (x: number, y: number): V3 | null => {
+    const vp = getViewport()
+    const cam = vp?.getCamera()
+    const vol = cache.getVolume(volumeId) as unknown as {
+      dimensions: number[]; spacing: number[]; imageIds: string[]
+      imageData?: { worldToIndex: (w: number[], out?: number[]) => number[] }
+    } | undefined
+    if (!vp || !cam?.position || !cam.focalPoint || !vol?.imageData) return null
+    const onPlane = vp.canvasToWorld([x, y]) as unknown as V3
+    const look = sub(cam.focalPoint as unknown as V3, cam.position as unknown as V3)
+    const dir = scale(look, 1 / (Math.hypot(...look) || 1))
+    const [nx, ny, nz] = vol.dimensions
+    const half = Math.hypot(nx * vol.spacing[0], ny * vol.spacing[1], nz * vol.spacing[2])
+    const step = Math.max(0.25, Math.min(...vol.spacing) / 2)
+    const cut = cutDataRef.current?.data
+    const slices = new Map<number, ArrayLike<number> | undefined>()
+    const slice = (k: number) => {
+      if (!slices.has(k)) slices.set(k, (cache.getImage(vol.imageIds[k]) as unknown as { voxelManager?: { getScalarData: () => ArrayLike<number> } } | undefined)?.voxelManager?.getScalarData())
+      return slices.get(k)
+    }
+    const sample = (p: V3): number | null => {
+      const ijk = vol.imageData!.worldToIndex([...p], [0, 0, 0])
+      const i = Math.round(ijk[0]); const j = Math.round(ijk[1]); const k = Math.round(ijk[2])
+      if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) return null
+      if (cut) return cut[i + nx * (j + ny * k)]
+      const sd = slice(k)
+      return sd ? sd[i + nx * j] : null
+    }
+    const curve = rewindowPoints(preset.opacity ?? [], preset, win)
+    const visible = preset.kind === 'MIP' ? 'max' as const : (v: number) => opacityAt(curve, v) >= SURFACE_OPACITY
+    return pickOnRay(add(onPlane, scale(dir, -half)), dir, step, Math.ceil((2 * half) / step), sample, visible) ?? onPlane
+  }
+  const measureAt = (x: number, y: number): number | null => {
+    for (const m of [...measures].reverse()) {
+      const a = toCanvas(m.a)
+      const b = toCanvas(m.b)
+      if (a && b && distToSegment([x, y], a, b) <= 6) return m.id
+    }
+    return null
+  }
+
   // ── Save image / Copy to clipboard / Print ─────────────────────────────────────────────────────────────────
   const saveCountRef = useRef(0)
   const [notice, setNotice] = useState<string | null>(null)
@@ -407,6 +461,13 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
       ctx.shadowColor = 'rgba(0,0,0,0.9)'
       ctx.shadowBlur = 2 * k
       ctx.fillText(span.textContent ?? '', (r.left - box.left + parseFloat(st.paddingLeft || '0')) * k, (r.top - box.top + parseFloat(st.paddingTop || '0')) * k)
+    }
+    ctx.shadowBlur = 0
+    for (const m of measures) {
+      const a = toCanvas(m.a)
+      const b = toCanvas(m.b)
+      if (!a || !b) continue
+      drawMeasure(ctx, m.kind, [a[0] * k, a[1] * k], [b[0] * k, b[1] * k], m.kind === 'length' ? lengthLabel(distanceMm(m.a, m.b)) : null, k)
     }
     return out
   }
@@ -542,6 +603,35 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
       window.addEventListener('pointerup', up)
       return
     }
+    if (leftTool === 'length' || leftTool === 'arrow') {
+      const el = elementRef.current
+      if (!el) return
+      e.preventDefault()
+      const r = el.getBoundingClientRect()
+      const a: [number, number] = [e.clientX - r.left, e.clientY - r.top]
+      const hit = measureAt(a[0], a[1])
+      if (hit !== null) { setSelected(hit); return }
+      setSelected(null)
+      const kind = leftTool
+      let b = a
+      const move = (ev: PointerEvent) => { b = [ev.clientX - r.left, ev.clientY - r.top]; setDrawing({ kind, a, b }) }
+      const up = () => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+        setDrawing(null)
+        // RadiAnt: press – drag – release; a click without dragging draws nothing.
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 3) return
+        const pa = pickSurface(a[0], a[1])
+        const pb = pickSurface(b[0], b[1])
+        if (!pa || !pb) return
+        const id = measureIdRef.current++
+        setMeasures((list) => [...list, { id, kind, a: pa, b: pb }])
+        setSelected(id)
+      }
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+      return
+    }
     if (leftTool !== 'rotate3d' && leftTool !== 'window') return
     let last = { x: e.clientX, y: e.clientY }
     const move = (ev: PointerEvent) => {
@@ -601,6 +691,10 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
       if (!vp || !cam?.position || !cam.focalPoint || !cam.viewUp) return
       const eye = sub(cam.position as unknown as V3, cam.focalPoint as unknown as V3)
       const f = cam.focalPoint as unknown as number[]
+      const el2 = Math.hypot(...eye) || 1
+      const orient = { dir: scale(eye, 1 / el2), up: [...cam.viewUp] as V3 }
+      if (orientRef.current && viewTurned(orientRef.current, orient)) { setMeasures((m) => (m.length ? [] : m)); setSelected(null) }
+      orientRef.current = orient
       setHud({ angles: anglesText(vrAngles(eye, cam.viewUp as unknown as V3)), letters: orientationLetters(f, (p) => vp.worldToCanvas(p as Types.Point3) as unknown as number[]) })
     }
     const schedule = () => { if (!frame) frame = requestAnimationFrame(compute) }
@@ -669,7 +763,8 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
     if (ctrlOnly && e.code === 'KeyY') { e.preventDefault(); setHistory(redo); return }
     if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'Digit0' || e.code === 'Numpad0')) { e.preventDefault(); restoreVolume(); return }
     if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyZ') { e.preventDefault(); setHistory(clearHistory); return }
-    const tools: Record<string, LeftTool> = { KeyR: 'rotate3d', KeyT: 'roll', KeyM: 'pan', KeyZ: 'zoom', KeyW: 'window', KeyS: 'scalpel' }
+    if (!area && plain && e.key === 'Delete' && selected !== null) { e.preventDefault(); setMeasures((m) => m.filter((x) => x.id !== selected)); setSelected(null); return }
+    const tools: Record<string, LeftTool> = { KeyR: 'rotate3d', KeyT: 'roll', KeyM: 'pan', KeyZ: 'zoom', KeyW: 'window', KeyS: 'scalpel', KeyL: 'length', KeyY: 'arrow' }
     if (plain && tools[e.code]) { e.preventDefault(); setLeftTool(tools[e.code]); return }
     if (e.ctrlKey && !e.altKey && !e.shiftKey && e.code === 'KeyR') { e.preventDefault(); resetScene(); return }
     if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'Digit0' || e.code === 'Numpad0')) { e.preventDefault(); fitVolume(); return }
@@ -733,7 +828,11 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
           { kind: 'item', id: 'vr-clear-history', label: 'Clear history', shortcut: 'Ctrl+Shift+Alt+Z', disabled: !canUndo(history) && !canRedo(history), onSelect: () => setHistory(clearHistory) },
         ])}
         <span className="mpr-tb-sep" />
-        {soon('Measurements and tools', IconLength, '3D measurements')}
+        <ToolButton icon={IconLength} label="Measurements and tools" pressed={leftTool === 'length' || leftTool === 'arrow'}
+          onClick={() => setLeftTool(leftTool === 'arrow' ? 'arrow' : 'length')} menuLabel="Measurements and tools" menu={(): MenuEntry[] => [
+            { kind: 'item', id: 'vr-length', label: 'Length', shortcut: 'L', checked: leftTool === 'length', onSelect: () => setLeftTool('length') },
+            { kind: 'item', id: 'vr-arrow', label: 'Arrow', shortcut: 'Y', checked: leftTool === 'arrow', onSelect: () => setLeftTool('arrow') },
+          ]} />
         <span className="mpr-tb-sep" />
         <ToolButton icon={IconVolume3d} label="3D presets" iconOpensMenu menu={presetsMenu} menuLabel="3D presets" />
         <span className="tb-spacer" />
@@ -753,6 +852,16 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
             <span className="mpr-letter right">{hud.letters.right}</span>
           </>)}
         </>)}
+        {(measures.length > 0 || drawing) && (
+          <svg className="vr-measures" aria-hidden="true">
+            {measures.map((m) => {
+              const a = toCanvas(m.a)
+              const b = toCanvas(m.b)
+              return a && b ? <MeasureSvg key={m.id} kind={m.kind} a={a} b={b} selected={m.id === selected} label={m.kind === 'length' ? lengthLabel(distanceMm(m.a, m.b)) : null} ends={[m.a, m.b]} /> : null
+            })}
+            {drawing && <MeasureSvg kind={drawing.kind} a={drawing.a} b={drawing.b} selected label={null} />}
+          </svg>
+        )}
         {area && (
           <svg className="vr-scalpel-area" aria-hidden="true">
             <polygon points={area.map((p) => p.join(',')).join(' ')} />
@@ -789,4 +898,61 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
       </div>
     </div>
   )
+}
+
+const GREEN = '#1aff1a'
+const YELLOW = '#ffee00'
+const LABEL_BG = '#7a1010'
+/** Arrow head points at b (RadiAnt: a small head at the release point). */
+function arrowHead(a: [number, number], b: [number, number], size = 9): [number, number][] {
+  const ang = Math.atan2(b[1] - a[1], b[0] - a[0])
+  return [b, [b[0] - size * Math.cos(ang - 0.45), b[1] - size * Math.sin(ang - 0.45)], [b[0] - size * Math.cos(ang + 0.45), b[1] - size * Math.sin(ang + 0.45)]]
+}
+
+/** RadiAnt's 3D measurement look: green line; Length with a red + at the start, a yellow + at the end and the value
+ *  in yellow on a dark-red box; Arrow with a head, and yellow dots at both ends while selected. */
+function MeasureSvg({ kind, a, b, selected, label, ends }: { kind: 'length' | 'arrow'; a: [number, number]; b: [number, number]; selected: boolean; label: string | null; ends?: [V3, V3] }) {
+  const plus = (p: [number, number], c: string) => <path d={`M${p[0] - 5} ${p[1]}h10M${p[0]} ${p[1] - 5}v10`} stroke={c} strokeWidth={1.5} />
+  return (
+    <g className={selected ? 'selected' : undefined} data-ends={ends?.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join(';')}>
+      <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={GREEN} strokeWidth={kind === 'arrow' ? 2 : 1.5} />
+      {kind === 'arrow' && <polygon points={arrowHead(a, b).map((p) => p.join(',')).join(' ')} fill={GREEN} />}
+      {kind === 'length' && (<>{plus(a, '#ff3030')}{plus(b, YELLOW)}</>)}
+      {kind === 'arrow' && selected && (<><circle cx={a[0]} cy={a[1]} r={4} fill={YELLOW} opacity={0.6} /><circle cx={b[0]} cy={b[1]} r={4} fill={YELLOW} /></>)}
+      {label && (
+        <g transform={`translate(${b[0] + 6} ${b[1] - 9})`}>
+          <rect width={label.length * 7 + 8} height={18} fill={LABEL_BG} opacity={0.9} />
+          <text x={4} y={13} fill={YELLOW} fontSize={13} fontFamily="Tahoma, Verdana, sans-serif">{label}</text>
+        </g>
+      )}
+    </g>
+  )
+}
+
+/** The same look drawn into a saved image (Save image / Copy / Print). */
+function drawMeasure(ctx: CanvasRenderingContext2D, kind: 'length' | 'arrow', a: [number, number], b: [number, number], label: string | null, k: number) {
+  ctx.save()
+  ctx.strokeStyle = GREEN
+  ctx.lineWidth = (kind === 'arrow' ? 2 : 1.5) * k
+  ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke()
+  if (kind === 'arrow') {
+    const h = arrowHead(a, b, 9 * k)
+    ctx.fillStyle = GREEN
+    ctx.beginPath(); ctx.moveTo(h[0][0], h[0][1]); ctx.lineTo(h[1][0], h[1][1]); ctx.lineTo(h[2][0], h[2][1]); ctx.closePath(); ctx.fill()
+  } else {
+    const plus = (p: [number, number], c: string) => { ctx.strokeStyle = c; ctx.lineWidth = 1.5 * k; ctx.beginPath(); ctx.moveTo(p[0] - 5 * k, p[1]); ctx.lineTo(p[0] + 5 * k, p[1]); ctx.moveTo(p[0], p[1] - 5 * k); ctx.lineTo(p[0], p[1] + 5 * k); ctx.stroke() }
+    plus(a, '#ff3030'); plus(b, YELLOW)
+  }
+  if (label) {
+    ctx.font = `${13 * k}px Tahoma, Verdana, sans-serif`
+    const w = ctx.measureText(label).width + 8 * k
+    ctx.globalAlpha = 0.9
+    ctx.fillStyle = LABEL_BG
+    ctx.fillRect(b[0] + 6 * k, b[1] - 9 * k, w, 18 * k)
+    ctx.globalAlpha = 1
+    ctx.fillStyle = YELLOW
+    ctx.textBaseline = 'alphabetic'
+    ctx.fillText(label, b[0] + 10 * k, b[1] + 4 * k)
+  }
+  ctx.restore()
 }
