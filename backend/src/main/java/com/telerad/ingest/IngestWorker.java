@@ -109,6 +109,8 @@ public class IngestWorker {
             String iop = encodeDoubles(attrs, Tag.ImageOrientationPatient, 6);
             if (ipp != null) inst.setImagePositionPatient(ipp);
             if (iop != null) inst.setImageOrientationPatient(iop);
+            ImageTags.apply(inst, attrs);
+            ImageTags.apply(inst.getSeries(), attrs);
             instanceRepository.save(inst);
             Study study = inst.getSeries().getStudy();
             // Never backwards: a re-sent image does not move a study that is being read.
@@ -157,6 +159,7 @@ public class IngestWorker {
         series.setModality(modality);
         series.setSeriesNumber(attrs.getInt(Tag.SeriesNumber, 0) == 0 ? null : attrs.getInt(Tag.SeriesNumber, 0));
         series.setSeriesDescription(attrs.getString(Tag.SeriesDescription));
+        ImageTags.apply(series, attrs);
         series = seriesRepository.save(series);
 
         Instance instance = Instance.builder()
@@ -174,6 +177,7 @@ public class IngestWorker {
                 .storageKey(storageKey)
                 .transferSyntaxUid(transferSyntaxUid != null ? transferSyntaxUid : UID.ExplicitVRLittleEndian)
                 .build();
+        ImageTags.apply(instance, attrs);
         instanceRepository.save(instance);
 
         series.setInstanceCount(series.getInstanceCount() + 1);

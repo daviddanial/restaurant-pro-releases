@@ -1470,7 +1470,10 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     const where = stackLookupRef.current.byImageId.get(ann.metadata.referencedImageId)
     if (!where) return
     const summary = measurementSummary(ann.metadata.toolName, ann.data.cachedStats)
-    if (summary == null && attempt < 3) {
+    // A copy on a slice that is not shown gets its values only when that slice is drawn (then it is saved
+    // again, "StatsUpdated" below): waiting for them only delays the save.
+    const onShownImage = getViewport()?.getCurrentImageId() === ann.metadata.referencedImageId
+    if (summary == null && attempt < 3 && onShownImage) {
       // Statistics are computed on the next render; try again shortly.
       const t = window.setTimeout(() => { void saveNow(uid, attempt + 1) }, SAVE_DELAY_MS)
       saveTimersRef.current.set(uid, t)
@@ -1485,13 +1488,14 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         data: serializeAnnotation(ann),
         summary,
         location: locationLabel(p.seriesDescription, where.instanceIndex + 1, where.frame, where.multiFrame),
+        groupId: typeof (ann.metadata as { groupId?: unknown }).groupId === 'string' ? (ann.metadata as { groupId?: string }).groupId : null,
       })
       setSaveError(false)
     } catch (e) {
       console.warn('[telerad] could not save measurement', e)
       setSaveError(true)
     }
-  }, [seriesUid])
+  }, [seriesUid, getViewport])
 
   const scheduleSave = useCallback((uid: string) => {
     const timers = saveTimersRef.current

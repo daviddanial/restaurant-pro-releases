@@ -39,4 +39,15 @@ public interface InstanceRepository extends JpaRepository<Instance, UUID> {
     @Query("update Instance i set i.transferSyntaxUid = :tsuid, i.gzipStorageKey = :gzipKey, "
             + "i.encodingsChecked = true where i.id = :id")
     int markEncodingsChecked(@Param("id") UUID id, @Param("tsuid") String tsuid, @Param("gzipKey") String gzipKey);
+
+    /** Images whose extra tags were not read yet and that have a cloud copy (image-tag backfill). */
+    @Query("select i.id from Instance i where i.tagsChecked = false and i.storageKey is not null order by i.id")
+    List<UUID> findIdsWithUncheckedTags(Pageable page);
+
+    @Query("select count(i) from Instance i where i.tagsChecked = false and i.storageKey is not null")
+    long countWithUncheckedTags();
+
+    /** Edge-only images (kept on a hospital server, no cloud copy): the backfill cannot read them. */
+    @Query("select count(i) from Instance i where i.tagsChecked = false and i.storageKey is null")
+    long countEdgeOnlyWithUncheckedTags();
 }

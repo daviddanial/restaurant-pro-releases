@@ -186,6 +186,16 @@ export interface InstanceDto {
   imagePositionPatient?: number[] | null
   imageOrientationPatient?: number[] | null
   transferSyntaxUid?: string | null
+  // Kept by the server so they are known before the image is loaded (card "measurement batch").
+  frameOfReferenceUid?: string | null
+  pixelSpacing?: number[] | null
+  sliceThickness?: number | null
+  sliceLocation?: number | null
+  /** DICOM TM as in the file. */
+  acquisitionTime?: string | null
+  contentTime?: string | null
+  triggerTime?: number | null
+  temporalPositionIdentifier?: number | null
 }
 
 export interface SeriesDto {
@@ -196,6 +206,9 @@ export interface SeriesDto {
   seriesDescription: string | null
   instanceCount: number
   instances: InstanceDto[]
+  /** DICOM TM of the series (RadiAnt orders phases by it). */
+  seriesTime?: string | null
+  contrastBolusAgent?: string | null
 }
 
 export interface ReportSummary {

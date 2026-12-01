@@ -1,21 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const calls: { url: string; method: string; resolve: (v: unknown) => void; reject: (e: unknown) => void }[] = []
+const calls: { url: string; method: string; body?: string; resolve: (v: unknown) => void; reject: (e: unknown) => void }[] = []
 
 vi.mock('../api', () => ({
-  api: vi.fn((url: string, init?: { method?: string }) => new Promise((resolve, reject) => {
-    calls.push({ url, method: init?.method ?? 'GET', resolve, reject })
+  api: vi.fn((url: string, init?: { method?: string; body?: string }) => new Promise((resolve, reject) => {
+    calls.push({ url, method: init?.method ?? 'GET', body: init?.body, resolve, reject })
   })),
   apiBlob: vi.fn(),
 }))
 
-import { deleteMeasurement, saveMeasurement } from '../studyAnnotations'
+import { BATCH_WINDOW_MS, deleteMeasurement, saveMeasurement } from '../studyAnnotations'
 
 const body = {
   seriesInstanceUid: 's', sopInstanceUid: 'i', frameNumber: 1, toolName: 'Length', data: '{}',
   summary: 'Length 10.0 mm', location: 'AX, image 1',
 }
-const flush = () => new Promise((r) => setTimeout(r, 0))
+// Saves wait a short window so several can go together (card "measurement batch").
+const flush = () => new Promise((r) => setTimeout(r, BATCH_WINDOW_MS + 5))
 
 describe('requests for one measurement run one after another (Bug 02)', () => {
   beforeEach(() => { calls.length = 0 })
@@ -46,10 +47,11 @@ describe('requests for one measurement run one after another (Bug 02)', () => {
     await expect(del).resolves.toBeUndefined()
   })
 
-  it('different measurements are not held up by each other', async () => {
+  it('different measurements are not held up by each other: they go together in one batch', async () => {
     void saveMeasurement('st', 'm3', body)
     void saveMeasurement('st', 'm4', body)
     await flush()
-    expect(calls.map((c) => c.url)).toEqual(['/api/studies/st/measurements/m3', '/api/studies/st/measurements/m4'])
+    expect(calls.map((c) => c.url)).toEqual(['/api/studies/st/measurements/batch'])
+    expect(JSON.parse(calls[0].body ?? '{}').upserts.map((u: { id: string }) => u.id)).toEqual(['m3', 'm4'])
   })
 })

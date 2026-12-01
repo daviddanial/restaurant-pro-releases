@@ -44,6 +44,10 @@ public class StudyMeasurement {
     @Column(length = 255)
     private String location;
 
+    /** Copies made together (RadiAnt "Duplicate in all images of the series") share this id. */
+    @Column(name = "group_id", length = 64)
+    private String groupId;
+
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 
