@@ -1,11 +1,40 @@
 /**
- * '1x3' = three side by side, '3+2' = three on top and two (wider) below, '3x2' = three by two: what RadiAnt
- * uses for 3, 5 and 6 panels when panels are opened (Ctrl+click) or closed.
+ * '1x2' = two side by side, '1x3' = three side by side, '3+2' = three on top and two (wider) below, '3x2' = three by
+ * two: what RadiAnt uses for 2, 3, 5 and 6 panels when panels are opened (Ctrl+click) or closed. Any other grid from
+ * the Split screen picker is `g<columns>x<rows>` (e.g. 'g4x3').
  */
-export type LayoutMode = '1x1' | '1x2' | '1x3' | '2x2' | '3+2' | '3x2'
+export type LayoutMode = '1x1' | '1x2' | '1x3' | '2x2' | '3+2' | '3x2' | `g${number}x${number}`
 
-/** Panels Telerad opens at most (RadiAnt goes to 5 × 5; more needs the shared rendering engine). */
-export const MAX_PANELS = 6
+/** RadiAnt's Split screen picker: up to 5 columns × 5 rows (one shared rendering engine draws them all). */
+export const MAX_GRID = 5
+/** Panels at most (the picker). */
+export const MAX_PANELS = MAX_GRID * MAX_GRID
+/** Panels Ctrl+click, Open multiple series (F4) and Split series (Ctrl+F5) fill at most, for now (card 7.1 step 3). */
+export const AUTO_PANELS = 6
+
+/** Columns × rows of a layout; null for '3+2' (three on top, two below). */
+export function gridOf(layout: LayoutMode): { cols: number; rows: number } | null {
+  switch (layout) {
+    case '1x1': return { cols: 1, rows: 1 }
+    case '1x2': return { cols: 2, rows: 1 }
+    case '1x3': return { cols: 3, rows: 1 }
+    case '2x2': return { cols: 2, rows: 2 }
+    case '3x2': return { cols: 3, rows: 2 }
+    case '3+2': return null
+  }
+  const m = /^g(\d+)x(\d+)$/.exec(layout)
+  return m ? { cols: Number(m[1]), rows: Number(m[2]) } : { cols: 1, rows: 1 }
+}
+
+/** The layout for a grid (the named ones where Telerad has them). */
+export function gridLayout(cols: number, rows: number): LayoutMode {
+  const c = Math.min(MAX_GRID, Math.max(1, Math.round(cols)))
+  const r = Math.min(MAX_GRID, Math.max(1, Math.round(rows)))
+  if (r === 1 && c <= 3) return c === 1 ? '1x1' : c === 2 ? '1x2' : '1x3'
+  if (c === 2 && r === 2) return '2x2'
+  if (c === 3 && r === 2) return '3x2'
+  return `g${c}x${r}`
+}
 
 export type ViewportSlot = {
   id: string
@@ -21,21 +50,13 @@ export type ViewportSlot = {
   instanceIdx: number
   /** One-off window/level to apply (jump to a key image); `key` changes per request. */
   wl?: { center: number; width: number; key: string }
+  /** An empty panel (RadiAnt Split screen picker): black, header with ☐ / × only, filled by a rail click. */
+  empty?: true
 }
 
-export const LAYOUT_OPTIONS: { id: LayoutMode; label: string; title: string }[] = [
-  { id: '1x1', label: '1×1', title: 'Single viewport' },
-  { id: '1x2', label: '1×2', title: 'Two viewports side by side' },
-  { id: '2x2', label: '2×2', title: 'Four viewports' },
-]
-
 export function slotCount(layout: LayoutMode): number {
-  if (layout === '1x2') return 2
-  if (layout === '1x3') return 3
-  if (layout === '2x2') return 4
-  if (layout === '3+2') return 5
-  if (layout === '3x2') return 6
-  return 1
+  const g = gridOf(layout)
+  return g ? g.cols * g.rows : 5
 }
 
 export function layoutClassName(layout: LayoutMode): string {
@@ -44,7 +65,32 @@ export function layoutClassName(layout: LayoutMode): string {
   if (layout === '2x2') return 'layout-2x2'
   if (layout === '3+2') return 'layout-3p2'
   if (layout === '3x2') return 'layout-3x2'
+  if (layout.startsWith('g')) return 'layout-grid'
   return 'layout-1x1'
+}
+
+/** Columns / rows for the generic grid (CSS variables of .layout-grid). */
+export function layoutGridStyle(layout: LayoutMode): Record<string, string> | undefined {
+  if (!layout.startsWith('g')) return undefined
+  const g = gridOf(layout)!
+  return { '--grid-cols': String(g.cols), '--grid-rows': String(g.rows) }
+}
+
+/**
+ * RadiAnt Split screen picker (checked on P04): the panels keep their series in reading order (left to right, top to
+ * bottom) — a 3 × 1 with NC, Art, Delay picked as 2 × 3 gives NC, Art / Delay, … ; fewer panels drop the last ones
+ * (a 2 × 2 picked as 2 × 1 keeps the top two); new panels are empty. The last panel becomes active.
+ */
+export function pickGrid(cols: number, rows: number, previous: ViewportSlot[]): { layout: LayoutMode; slots: ViewportSlot[]; activeId: string } {
+  const layout = gridLayout(cols, rows)
+  const n = slotCount(layout)
+  const kept = previous.slice(0, n)
+  const used = new Set(kept.map((s) => s.id))
+  let k = 0
+  const fresh = (): string => { while (used.has(`slot-${k}`)) k++; used.add(`slot-${k}`); return `slot-${k}` }
+  const slots: ViewportSlot[] = [...kept]
+  while (slots.length < n) slots.push({ id: fresh(), seriesIdx: 0, instanceIdx: 0, empty: true })
+  return { layout, slots, activeId: slots[slots.length - 1].id }
 }
 
 /**
@@ -70,6 +116,7 @@ export function buildSlots(
     const prev = previous[i]
     const fallbackSeries = seriesCount === 0 ? 0 : Math.min(i, maxSeries)
     // A prior's panel keeps its series (seriesCount is the current study's).
+    if (prev?.empty) return prev
     const part = { ...(prev?.part ? { part: prev.part } : {}), ...(prev?.plane ? { plane: prev.plane } : {}) }
     if (prev?.studyId) return { id: prev.id, studyId: prev.studyId, seriesIdx: prev.seriesIdx, ...part, instanceIdx: prev.instanceIdx }
     return {
@@ -92,7 +139,9 @@ export function clampActiveId(activeId: string, slots: ViewportSlot[]): string {
  * 1 → 1×1, 2 → side by side, 3 → three side by side, 4 → 2×2, 5 → three on top + two below, 6 → 3×2.
  */
 export function layoutForCount(n: number): LayoutMode {
-  if (n >= 6) return '3x2'
+  // More than 6 (Open multiple series, Split series): the smallest grid that holds them, wider than tall.
+  if (n > 6) { const cols = Math.min(MAX_GRID, Math.ceil(Math.sqrt(n))); return gridLayout(cols, Math.ceil(n / cols)) }
+  if (n === 6) return '3x2'
   if (n === 5) return '3+2'
   if (n === 4) return '2x2'
   if (n === 3) return '1x3'
@@ -120,7 +169,7 @@ export function panelHeaderText(patient: string | null | undefined, dateTime: st
 
 /** Ctrl+click in the series rail: the series opens in a new panel, which becomes active. */
 export function addSlot(slots: ViewportSlot[], seriesIdx: number, studyId?: string, instanceIdx = 0): { slots: ViewportSlot[]; activeId: string } | null {
-  if (slots.length >= MAX_PANELS) return null
+  if (slots.length >= AUTO_PANELS) return null
   const used = new Set(slots.map((s) => s.id))
   let k = slots.length
   while (used.has(`slot-${k}`)) k++
@@ -173,7 +222,7 @@ export function studySeriesSummary(series: { modality: string | null }[]): strin
 
 /**
  * Split series (RadiAnt Ctrl+F5): part 1 replaces the active panel where it is, the other parts are added after
- * the last panel (Telerad stops at MAX_PANELS), and the last part is active. One part: the panel keeps the whole
+ * the last panel (Telerad stops at AUTO_PANELS), and the last part is active. One part: the panel keeps the whole
  * series (or part) and only moves to `start(0)`. `start(k)` = image of part k to show.
  */
 export function splitSlot(
@@ -200,7 +249,7 @@ export function splitSlot(
     return `slot-${k}`
   }
   const next = slots.map((s, k) => (k === i ? { ...plain, part: parts[0], instanceIdx: start(0) } : s))
-  const room = MAX_PANELS - next.length
+  const room = AUTO_PANELS - next.length
   const extra = parts.slice(1, 1 + Math.max(0, room)).map((part, k): ViewportSlot => ({
     ...plain, id: freshId(), part, instanceIdx: start(k + 1),
   }))

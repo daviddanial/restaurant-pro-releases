@@ -760,6 +760,20 @@ button, input, select, textarea {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
 }
+/* Split screen picker grids (RadiAnt, up to 5 × 5). */
+.viewer-panes.layout-grid {
+  grid-template-columns: repeat(var(--grid-cols, 1), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--grid-rows, 1), minmax(0, 1fr));
+}
+.viewer-pane .viewport.viewport-empty { background: #000; width: 100%; height: 100%; }
+.tb-anchor { display: contents; }
+/* Image tools while the active panel is empty: shown greyed, not usable (RadiAnt). */
+.tools-ghost { pointer-events: none; }
+.tools-ghost > * { opacity: 0.35; filter: grayscale(1); }
+/* RadiAnt's picker: grey squares; the block up to the pointer lights up. */
+.grid-picker { position: fixed; z-index: 75; display: grid; grid-template-columns: repeat(5, 35px); grid-auto-rows: 35px; gap: 4px; padding: 4px; background: #5c5c5c; border: 1px solid #3a3a3a; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); outline: none; }
+.grid-picker-cell { padding: 0; border: 1px solid #6a6a6a; background: #7e7e7e; border-radius: 0; cursor: pointer; }
+.grid-picker-cell.lit { background: #b8b8b8; border-color: #d6d6d6; }
 /* Rail drag: the panel under the pointer. */
 .viewer-pane.drop-target { outline: 2px dashed #e2e8f0; outline-offset: -2px; z-index: 2; }
 /* Three side by side: RadiAnt's layout after closing one panel of a 2×2. */
@@ -922,6 +936,7 @@ button, input, select, textarea {
   .viewer-panes.layout-3p2,
   .viewer-panes.layout-3x2,
   .viewer-panes.layout-2x2,
+  .viewer-panes.layout-grid,
   .viewer-panes.layout-mpr,
   .viewer-panes.compare {
     grid-template-columns: minmax(0, 1fr);

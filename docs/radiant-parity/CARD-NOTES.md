@@ -803,3 +803,30 @@ F5 sync scrolls all; in-panel coronal reformat (now in the same engine); cross r
 none on a panel whose slice the reformatted series does not reach); 3D MPR opened / closed twice; worklist and back
 (engine released, rebuilt). Next: step 2 — 5 × 5 grid picker and layouts up to 25 panels; step 3 — F4 / Split series
 above 6 panels.
+
+## Card 7.1 (step 2 of 3) — Split screen picker up to 5 × 5, 2026-12-01
+
+RadiAnt 2026.1 (P04):
+- The Split screen icon opens a 5 × 5 grid of grey squares under it; the squares from the top-left to the pointer light
+  up (3rd column, 2nd row → 6); a click gives that many columns × rows. **No caption** (the card's "3 × 2" caption is
+  not RadiAnt). Esc closes it with no change. ▾ opens the menu, which has **no layout entries**.
+- 1 × 1 with Liver_Delay at Im 39 → 3 × 2: Delay stays top-left at Im 39; the other five are black and empty (header
+  with ☐ / × only, no hint text).
+- Series keep their **reading order**, not their grid place: 3 × 1 NC, Art, Delay → 2 × 3 gives NC, Art / Delay, empty
+  / empty, empty. Fewer panels drop the last ones: 2 × 2 NC, Art, Vein, Topogram → 2 × 1 keeps NC, Art.
+- After a pick the **last panel is active**: with the left panel active, 3 × 1 → a rail click fills the 3rd panel.
+- With the empty panel active the image tools on the toolbar are greyed.
+
+Telerad (`viewportLayout.ts` `pickGrid` / `gridLayout`, `GridPicker`): the same picker (also arrow keys + Enter),
+any grid up to 5 × 5 (`g<cols>x<rows>`; the named layouts keep their names), empty panels (black, ☐ / ×, filled by a
+rail click or drop), reading order kept, last panel active, the menu without the 1×1 / 1×2 / 2×2 entries, the Split
+screen icon always the 2 × 2 icon (as RadiAnt). While the active panel is empty (also after Close all panels) the image
+tools stay on the toolbar greyed (an inert copy of the last ones shown). Not built: the card's hint "Click a series on
+the left" (not RadiAnt). Ctrl+click, F4 and Ctrl+F5 still stop at 6 panels (step 3).
+
+Browser (P04): picker 25 squares, 3 × 2 hover → 6 lit; 1 × 1 Delay Im 39 → 3 × 2: Delay top-left at 39 / 239, five
+empty black panels, last active, rail NC → last panel; **5 × 5 with all 25 panels filled** (8 series repeated): all 25
+drawn, every multi-image panel scrolls with the wheel (21; 4 are the one-image Topogram), 3D MPR opened / closed twice
+→ all 25 still drawn, **0 WebGL contexts killed** (no new contexts at all); Esc → no change; 5 × 5 → 2 × 1 keeps the
+first two; → 2 × 2 adds two empty, last active; Shift+F4 then picker 2 × 2 → four empty panels; greyed tools while
+the active panel is empty, live again after a rail click.
