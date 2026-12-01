@@ -47,6 +47,7 @@ import {
   IconLayout1x2,
   IconLayout2x2,
   IconMpr,
+  IconVolume3d,
   IconPrint,
   IconWorklist,
 } from '../icons'
@@ -64,7 +65,8 @@ import {
 import { ImagesNotHere } from '../components/ImagesNotHere'
 import { MprViewer } from '../components/MprViewer'
 import { MprWindow } from '../components/MprWindow'
-import { MAX_MPR_WINDOWS, mprWindowTitle } from '../mprWindow'
+import { VrViewer } from '../components/VrViewer'
+import { MAX_MPR_WINDOWS, VR_WINDOW_SIZE, mprWindowTitle } from '../mprWindow'
 import { PatientSharePanel } from '../components/PatientSharePanel'
 import { PrintPreviewModal } from '../components/PrintPreviewModal'
 import { SeriesThumbnail } from '../components/SeriesThumbnail'
@@ -231,7 +233,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   /** RadiAnt series synchronization (F5): mode + options, kept per browser. */
   const [sync, setSync] = useState(loadSyncSettings)
   /** RadiAnt 3D MPR windows (floating over the reading layout, which stays as it was). */
-  const [mprWindows, setMprWindows] = useState<{ key: number; studyId?: string; seriesIdx: number; time: string; z: number }[]>([])
+  const [mprWindows, setMprWindows] = useState<{ key: number; kind: 'mpr' | 'vr'; studyId?: string; seriesIdx: number; time: string; z: number }[]>([])
   const mprKeyRef = useRef(0)
   const [mprLimit, setMprLimit] = useState(false)
   const [printOpen, setPrintOpen] = useState(false)
@@ -451,8 +453,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   ), [detail, priorDetail])
   const studyKeyOf = (d: StudyDetail | null): string | undefined => (d && d !== detail ? d.study.id : undefined)
 
-  // 3D MPR (RadiAnt): a new window for the active panel's series every time (also for the same series).
-  const enterMpr = useCallback(() => {
+  // 3D MPR / 3D VR (RadiAnt): a new window for the active panel's series every time (also for the same series).
+  const enterMpr = useCallback((kind: 'mpr' | 'vr' = 'mpr') => {
     const slot = slots.find((s) => s.id === activeSlotId)
     const d = studyOf(slot)
     if (!d || !slot) return
@@ -464,7 +466,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     if (series && isSliceIntervalIrregular(series.instances)) setSliceWarning(true)
     const time = paneTimes[`${slot.id}|${series?.seriesInstanceUid ?? ''}`] ?? ''
     const key = ++mprKeyRef.current
-    setMprWindows((w) => [...w, { key, ...(slot.studyId ? { studyId: slot.studyId } : {}), seriesIdx: idx, time, z: key }])
+    setMprWindows((w) => [...w, { key, kind, ...(slot.studyId ? { studyId: slot.studyId } : {}), seriesIdx: idx, time, z: key }])
   // eslint-disable-next-line react-hooks/exhaustive-deps -- paneTimes read when opening
   }, [slots, activeSlotId, studyOf, mprWindows.length, paneTimes])
   const closeMprWindow = useCallback((key: number) => setMprWindows((w) => w.filter((x) => x.key !== key)), [])
@@ -965,12 +967,13 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     else if (id === 'measure.timeIntensity') void startTimeIntensity()
     else if (id === 'panel.openMultiple') openMultipleSeries()
     else if (id === 'panel.splitSeries') splitActiveSeries()
+    else if (id === 'view.vr3d') { if (activeCanReformat) enterMpr('vr') }
     else if (id === 'mpr.coronal') setActivePlane('coronal')
     else if (id === 'mpr.sagittal') setActivePlane('sagittal')
     else if (id === 'mpr.axial') setActivePlane(null)
     else if (id === 'panel.close') closePanel(activeSlotId)
     else if (id === 'panel.closeAll') closeAllPanels()
-  }, [showDicomTags, startTimeIntensity, openMultipleSeries, splitActiveSeries, setActivePlane, closePanel, closeAllPanels, activeSlotId])
+  }, [showDicomTags, startTimeIntensity, openMultipleSeries, splitActiveSeries, setActivePlane, enterMpr, activeCanReformat, closePanel, closeAllPanels, activeSlotId])
   const runAnnotationCommandRef = useRef(runAnnotationCommand)
   runAnnotationCommandRef.current = runAnnotationCommand
   const annotationsMenu = (): MenuEntry[] => ANNOTATIONS_MENU.map((id): MenuEntry => {
@@ -1226,12 +1229,12 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 shortLabel="MPR"
                 // RadiAnt greys the button for a series that is not a volume (e.g. a Topogram).
                 disabled={!activeCanReformat}
-                onClick={enterMpr}
+                onClick={() => enterMpr('mpr')}
                 menu={(): MenuEntry[] => {
                   const plane = activeSlot?.plane ?? null
                   const off = allClosed || !activeCanReformat
                   return [
-                    { kind: 'item', id: 'mpr-3d', label: '3D MPR', disabled: !activeCanReformat, onSelect: enterMpr },
+                    { kind: 'item', id: 'mpr-3d', label: '3D MPR', disabled: !activeCanReformat, onSelect: () => enterMpr('mpr') },
                     { kind: 'separator' },
                     { kind: 'item', id: 'mpr-coronal', label: 'Coronal', shortcut: shortcutText('mpr.coronal'), checked: !off && plane === 'coronal', disabled: off, onSelect: () => setActivePlane('coronal') },
                     { kind: 'item', id: 'mpr-sagittal', label: 'Sagittal', shortcut: shortcutText('mpr.sagittal'), checked: !off && plane === 'sagittal', disabled: off, onSelect: () => setActivePlane('sagittal') },
@@ -1239,6 +1242,17 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                   ]
                 }}
                 menuLabel="Multiplanar Reconstructions"
+              />
+            )}
+            {mprEligible && (
+              <ToolButton
+                icon={IconVolume3d}
+                label="3D Volume Rendering"
+                shortcut={shortcutText('view.vr3d')}
+                shortLabel="3D"
+                // RadiAnt greys it for a series that is not a volume (X-ray, Topogram).
+                disabled={!activeCanReformat}
+                onClick={() => enterMpr('vr')}
               />
             )}
             <ToolbarSeparator />
@@ -1409,7 +1423,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
         return (
           <MprWindow
             key={w.key}
-            title={mprWindowTitle(display.hidePatient ? MASK : d.study.patientName ?? '', w.time, series.seriesDescription || `Series ${series.seriesNumber ?? w.seriesIdx + 1}`)}
+            title={mprWindowTitle(display.hidePatient ? MASK : d.study.patientName ?? '', w.time, series.seriesDescription || `Series ${series.seriesNumber ?? w.seriesIdx + 1}`, w.kind === 'vr' ? '3D VR' : '3D MPR')}
+            size={w.kind === 'vr' ? VR_WINDOW_SIZE : undefined}
             index={n}
             // 51–53 by focus order: below the tags / curve windows (55), menus (60) and dialogs (70).
             z={50 + 1 + [...mprWindows].sort((a, b) => a.z - b.z).findIndex((x) => x.key === w.key)}
@@ -1417,6 +1432,18 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
             onFocus={() => focusMprWindow(w.key)}
             onClose={() => closeMprWindow(w.key)}
           >
+            {w.kind === 'vr' ? (
+              <VrViewer
+                studyUid={d.study.studyInstanceUid}
+                seriesUid={series.seriesInstanceUid}
+                instances={series.instances.map((i) => ({
+                  sopUid: i.sopInstanceUid,
+                  numberOfFrames: i.numberOfFrames,
+                  imagePositionPatient: i.imagePositionPatient,
+                  imageOrientationPatient: i.imageOrientationPatient,
+                }))}
+              />
+            ) : (
             <MprViewer
               studyUid={d.study.studyInstanceUid}
               seriesUid={series.seriesInstanceUid}
@@ -1428,13 +1455,14 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               }))}
               modality={series.modality || d.study.modality}
             />
+            )}
           </MprWindow>
         )
       })}
       {mprLimit && (
         <MessageDialog
           heading="3D MPR"
-          text={`Telerad keeps at most ${MAX_MPR_WINDOWS} 3D MPR windows open (each holds the whole volume in memory). Close one to open another.`}
+          text={`Telerad keeps at most ${MAX_MPR_WINDOWS} 3D MPR / 3D VR windows open (each holds the whole volume in memory). Close one to open another.`}
           onClose={() => setMprLimit(false)}
         />
       )}

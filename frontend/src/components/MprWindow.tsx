@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { holdViewerKeys } from './PopupMenu'
-import { clampRect, initialRect, type Rect } from '../mprWindow'
+import { MPR_WINDOW_SIZE, clampRect, initialRect, type Rect } from '../mprWindow'
 
 const screenRect = (): Rect => ({ x: 0, y: 0, w: window.innerWidth, h: window.innerHeight })
 
@@ -10,7 +10,7 @@ const screenRect = (): Rect => ({ x: 0, y: 0, w: window.innerWidth, h: window.in
  * maximise / restore and close; drag the edges or the corner to resize. The reading layout underneath stays as it
  * was and keeps working. While the focus is inside, the viewer's keys stand down.
  */
-export function MprWindow({ title, index, z, minimizedSlot, onFocus, onClose, children }: {
+export function MprWindow({ title, index, z, minimizedSlot, onFocus, onClose, children, size = MPR_WINDOW_SIZE }: {
   title: string
   /** Order of opening (each next window starts a little lower). */
   index: number
@@ -20,8 +20,10 @@ export function MprWindow({ title, index, z, minimizedSlot, onFocus, onClose, ch
   onFocus: () => void
   onClose: () => void
   children: ReactNode
+  /** Size at first (RadiAnt: 3D MPR 800 × 600, 3D VR 640 × 480). */
+  size?: { w: number; h: number }
 }) {
-  const [rect, setRect] = useState<Rect>(() => initialRect(screenRect(), index))
+  const [rect, setRect] = useState<Rect>(() => initialRect(screenRect(), index, size))
   const [state, setState] = useState<'normal' | 'max' | 'min'>('normal')
   const rootRef = useRef<HTMLDivElement | null>(null)
 

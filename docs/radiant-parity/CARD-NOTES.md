@@ -643,3 +643,34 @@ Browser (P04): Liver_Delay 2/239 → line above the Topogram (as RadiAnt at 1/23
 – 623 (axial width), slightly tilted; Topogram active → line across the axial; Ctrl+F12 off / on; axial | coronal
 reformat both ways, the coronal's line as wide as the axial image; menu ✓ Cross reference lines Ctrl+F12; no console
 errors. (RadiAnt's Annotations ▾ also has Hide DICOM overlay Ctrl+Shift+F12 — not in Telerad yet.)
+
+## Card 8.2 — 3D VR window (F3): title, toolbar, overlay, orientation cube (done, FR-VW-042), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay:
+- F3 → window "3D VR - ANON P04 - 3/15/2026 11:18:31 AM - Liver_Delay 2.00 Br40 S5 ax" (no age), 640 × 480, centred;
+  front view, Angio preset; overlay "VR" top-left, "WL: 287 WW: 332" bottom-left, "L-R: 0.0° S-I: 0.0° Roll: 0.0°"
+  bottom-right, letters, and an orientation cube top-right (A/P #822a2a, R/L #2a2a82, S/I #2a822a, white letters).
+- Toolbar and tooltips: Reset scene (Ctrl+R) │ Save image (Ctrl+E) ▾ (Save image, Export movie ▸ │ Copy to
+  clipboard Ctrl+C │ Save 3D model as STL), Print (Ctrl+P) │ 3D snapshots (F3) ▾ (Take snapshot K, Next ], Previous [ │
+  Load Ctrl+F3, Save Shift+F3), Toggle annotations (F12) │ 3D rotate (R) ▾ (Anterior 1 … Inferior 6), Roll (T), Pan (M),
+  Zoom (Z) ▾ (Fit volume Ctrl+0), Adjust window (W) ▾ (Default window 0 │ Custom window Ctrl+F11 │ ✓ Shading
+  Ctrl+S), Scalpel (S) ▾ (Restore volume Ctrl+Alt+0 │ Undo, Redo, Clear history) │ Measurements and tools ▾ (Length L,
+  Arrow Y) │ 3D presets (the nine) │ Settings (✓ CPU │ Progressive rendering ▸) … Full screen.
+- Views: Left (3) → L-R 90.0° (cube L), Superior (5) → S-I 90.0° (cube S). 3D rotate 200 px right → L-R −31.8°, then
+  200 px down → S-I 31.8° (cube shows R, A, then S). Roll 80 px at the top → Roll −29.9°. Adjust window: 100 px right →
+  WW 332 → 382, 100 px down → WL 287 → 237.
+
+Telerad: `VrViewer` in the floating window (640 × 480, title "3D VR - …"), opened by F3 or the 3D button next to MPR
+(grey for a Topogram, as RadiAnt). 3D view with the RadiAnt presets (window drag moves the colour / opacity curve);
+3D rotate at one radian per 360 px; Roll (PlanarRotateTool), Pan, Zoom; views 1–6; Reset Ctrl+R; Fit volume Ctrl+0;
+Default window 0; F12; full screen. Angles from the camera (`vrView.ts`); the orientation cube is built with vtk.js
+(Cornerstone's OrientationMarkerTool only looks at the page's first rendering engine). MIP presets: Cornerstone's
+3D view does not draw MIP, so they switch to an orthographic view with maximum-intensity blending through the whole
+volume — still rotatable; switching keeps the view direction. Save, Print, 3D snapshots, Scalpel, Measurements and
+Settings are shown greyed (cards 8.5, 8.6, 3D measurements, 3D settings).
+
+Browser (P04 Liver_Delay): title, size, overlay and letters as RadiAnt; red A cube; rotate 200 px right → L-R −31.8°,
+down → S-I 31.8° (as RadiAnt); views 1–6 (Left 90°, Right −90°, Superior 90°, Inferior −90°); Roll → −30.1° (RadiAnt
+−29.9°, the angle swept round the view centre); window → WW 382 / WL 237 (as RadiAnt); cube turns with the view (R and
+A faces); F12, Ctrl+R; MIP B/W bright bone projection, rotatable, −19.1° for 120 px as in VR; MIP B/W Inverse dark on
+white; back to Angio keeps the view; Topogram → 3D button grey, F3 nothing; no console errors.
