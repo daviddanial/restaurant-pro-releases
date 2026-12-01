@@ -42,6 +42,7 @@ import {
   utilities as toolUtilities,
 } from '@cornerstonejs/tools'
 import { buildWadoUriImageId, ensureCornerstoneInit, instanceUrl } from '../cornerstone/initCornerstone'
+import { SHARED_ENGINE_ID, acquireSharedEngine, releaseSharedEngine, resizeSharedEngine } from '../cornerstone/sharedEngine'
 import { imageAuthHeaders, isHospitalSource } from '../imageSource'
 import { DirectionalPrefetcher, countLoaded } from '../cornerstone/directionalPrefetch'
 import { StackProbeTool } from '../cornerstone/stackProbeTool'
@@ -541,7 +542,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   onPrintRef.current = onPrint
   const toolsSlot = useViewerToolsSlot()
   const reactId = useId().replace(/:/g, '')
-  const renderingEngineId = `telerad-re-${reactId}`
+  /** All panels of the reading layout share one engine (card 7.1). */
+  const renderingEngineId = SHARED_ENGINE_ID
   const viewportId = `telerad-vp-${reactId}`
   const toolGroupId = `telerad-tg-${reactId}`
 
@@ -766,13 +768,12 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         await ensureCornerstoneInit()
         if (cancelled) return
 
-        // Destroy leftovers from StrictMode remount
-        const existing = getRenderingEngine(renderingEngineId)
-        if (existing) existing.destroy()
+        // Leftovers from a StrictMode remount
         const existingTg = ToolGroupManager.getToolGroup(toolGroupId)
         if (existingTg) ToolGroupManager.destroyToolGroup(toolGroupId)
 
-        const engine = new RenderingEngine(renderingEngineId)
+        // The shared engine of the reading layout: this panel only adds its own viewport (card 7.1).
+        const engine = acquireSharedEngine(viewportId)
         engineRef.current = engine
 
         engine.enableElement({
@@ -886,9 +887,13 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         // Keep the camera on resize (maximise / restore, layout changes): the view stays as the user left it
         // and a restore brings back exactly the same zoom and pan. The first fit comes from resetCamera on load.
         // A pane hidden while another one is maximised has size 0: skip that.
+        const refreshZoomLabel = () => {
+          const vp = getViewport()
+          if (vp) setZoomLevel(readMagnificationRef.current(vp))
+        }
         resizeObs = new ResizeObserver(() => {
           if (!el.clientWidth || !el.clientHeight) return
-          engine.resize(true, true)
+          resizeSharedEngine(refreshZoomLabel)
         })
         resizeObs.observe(el)
 
@@ -911,11 +916,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
       } catch {
         /* ignore */
       }
-      try {
-        engineRef.current?.destroy()
-      } catch {
-        /* ignore */
-      }
+      // Take this panel's viewport out of the shared engine (the engine stays for the other panels).
+      releaseSharedEngine(viewportId)
       engineRef.current = null
       setReady(false)
     }

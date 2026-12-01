@@ -775,3 +775,31 @@ Browser (P04 Liver_Delay): menu as above; drag → step 0.486 → 1.214 mm (×2.
 Balanced ×1.6, Favor resolution unchanged; wheel the same; continuous rotation ≈ 15–19 frames/s full, ≈ 20 at ×2, ≈ 26 at
 ×4; the choice is ticked again after reloading the page; the toolbar fits 640 px with Full screen visible; no console
 errors.
+
+## Card 7.1 (step 1 of 3) — One rendering engine for the reading layout, 2026-12-01
+
+Architecture card (allowed 2026-12-01). Before: every panel (`DicomViewport`) and every in-panel reformat
+(`ReformatViewport`) built its own Cornerstone RenderingEngine, i.e. its own WebGL context; browsers keep ≈ 16 per page
+and kill the oldest (black / frozen panel), so Telerad stopped at 6 panels and a 5 × 5 layout was impossible.
+
+Decision: one shared engine for the reading layout (`cornerstone/sharedEngine.ts`, Cornerstone's default context-pool
+engine with `webGlContextCount: 1`). Each panel only enables / disables its own viewport and keeps its own tool group;
+empty panels add nothing; resizes of all panels are combined into one per frame (cameras kept) and each panel then
+refreshes its Zoom %; the engine is released 1 s after the last panel leaves (a layout change keeps it). 3D MPR / VR
+windows keep their own engines (≤ 3). Rejected: Cornerstone's tiled engine (one huge hidden canvas: heavy on the GPU
+at 25 panels) and CPU rendering for small panels (slow on CT, no reformat).
+
+Browser (P04, same steps before → after):
+| | before | after |
+|---|---|---|
+| 2 × 2 (F4, 4 series) to all four images | 265–315 ms | 186–211 ms |
+| 6 panels (F4, 8 series) | 552 ms | 198 ms |
+| new WebGL contexts for 6 panels | 9 | 0 |
+| contexts killed by the browser (6 panels + MPR opened / closed twice) | 0 | 0 |
+
+Unchanged (checked): Zoom % after 1×2 → 2×2 (135 / 130 → 66 / 63 %, as before — found and fixed on the way: the label
+stayed stale after the combined resize); maximise / restore keeps zoom (113 % → 113 %); wheel scrolls only its panel;
+F5 sync scrolls all; in-panel coronal reformat (now in the same engine); cross reference lines (same panels as before —
+none on a panel whose slice the reformatted series does not reach); 3D MPR opened / closed twice; worklist and back
+(engine released, rebuilt). Next: step 2 — 5 × 5 grid picker and layouts up to 25 panels; step 3 — F4 / Split series
+above 6 panels.
