@@ -756,3 +756,22 @@ at the end 202 / 179, 2 mm behind 463 / 431); the 3D length is longer than the f
 are at different depths (6.06 vs 4.51 cm, depth difference 4.1 cm); wheel zoom → line 191 → 239 px, value kept; window
 → kept; 3D rotate, view 3, Roll −29° → removed; Delete → removed; MIP B/W → the end on the brightest voxel of the ray
 (858 = the ray maximum); Save image shows the line and value.
+
+## Card "3D settings: rendering device and progressive rendering" (done, FR-VW-042), 2026-12-01
+
+RadiAnt 2026.1 (3D VR window widened to 900 px — at 640 px its gear is cut off the toolbar): Settings ▾ (gear) =
+✓ CPU │ Progressive rendering ▸ ✓ Favor performance · Balanced · Favor resolution. Favor performance was ticked here
+(the card says Favor resolution in its test and Balanced as expected default; RadiAnt keeps the choice in its own
+settings, so an earlier test may have changed it).
+
+Telerad (`vrSettings.ts`, `VrViewer`): Settings ▾ = ✓ GPU (WebGL) (Telerad has no CPU renderer) │ Progressive rendering
+▸ the same three, Favor performance by default, kept in this browser. vtk.js's own low-resolution mode only runs with
+an animating interactor, which Cornerstone's offscreen rendering does not use, so Telerad coarsens the ray step while
+the mouse drags or wheels (Favor performance ×2.5, Balanced ×1.6, Favor resolution ×1) and draws the full image
+0.3 s after it stops. ×4 was tried and dropped: grainy, the liver turned see-through. The VR toolbar buttons are a
+little narrower so the row (now with the gear) still fits 640 px.
+
+Browser (P04 Liver_Delay): menu as above; drag → step 0.486 → 1.214 mm (×2.5), back to 0.486 0.3 s after release;
+Balanced ×1.6, Favor resolution unchanged; wheel the same; continuous rotation ≈ 15–19 frames/s full, ≈ 20 at ×2, ≈ 26 at
+×4; the choice is ticked again after reloading the page; the toolbar fits 640 px with Full screen visible; no console
+errors.

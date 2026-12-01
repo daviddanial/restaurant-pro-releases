@@ -28,6 +28,7 @@ import {
   IconPan,
   IconPencil,
   IconPrint,
+  IconSettings,
   IconReset,
   IconRotateLeft,
   IconTransformations,
@@ -48,6 +49,7 @@ import {
   type SnapshotCamera, type VrSnapshot,
 } from '../vrSnapshots'
 import { canvasToBlob, downloadBlob } from '../viewerCapture'
+import { PROGRESSIVE_OPTIONS, PROGRESSIVE_SETTLE_MS, interactiveSampleMultiplier, loadProgressive, saveProgressive, type Progressive } from '../vrSettings'
 import { SURFACE_OPACITY, distToSegment, distanceMm, lengthLabel, opacityAt, pickOnRay, viewTurned } from '../vrMeasure'
 
 type LeftTool = 'rotate3d' | 'roll' | 'pan' | 'zoom' | 'window' | 'scalpel' | 'length' | 'arrow'
@@ -380,6 +382,39 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
   /** Restore volume (Ctrl+Alt+0) — also part of Reset scene; a step of the history, as RadiAnt. */
   const restoreVolume = () => setHistory((h) => (activeCuts(h).length ? pushStep(h, { kind: 'restore' }) : h))
 
+  // ── Settings ▾: progressive rendering ──────────────────────────────────────────────────────────────────────
+  const [progressive, setProgressive] = useState<Progressive>(() => loadProgressive())
+  const settleRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const coarseRef = useRef(false)
+  const setSampling = (m: number) => {
+    const vp = getViewport() as (Types.IVolumeViewport & { setSampleDistanceMultiplier?: (n: number) => void }) | undefined
+    if (!vp || shownKindRef.current !== '3d') return
+    try { vp.setSampleDistanceMultiplier?.(m) } catch { /* ignore */ }
+  }
+  /** The mouse moves the view: rays take longer steps until it stops (Favor resolution: never). */
+  const interacting = () => {
+    if (settleRef.current) { clearTimeout(settleRef.current); settleRef.current = null }
+    const m = interactiveSampleMultiplier(progressive)
+    if (m > 1 && !coarseRef.current) { coarseRef.current = true; setSampling(m) }
+  }
+  const settle = () => {
+    if (settleRef.current) clearTimeout(settleRef.current)
+    settleRef.current = setTimeout(() => {
+      settleRef.current = null
+      if (!coarseRef.current) return
+      coarseRef.current = false
+      setSampling(1)
+      getViewport()?.render()
+    }, PROGRESSIVE_SETTLE_MS)
+  }
+  const chooseProgressive = (p: Progressive) => { setProgressive(p); saveProgressive(p) }
+  // The wheel listener is added once; it calls the current functions through these.
+  const interactingRef = useRef(interacting)
+  const settleFnRef = useRef(settle)
+  interactingRef.current = interacting
+  settleFnRef.current = settle
+  useEffect(() => () => { if (settleRef.current) clearTimeout(settleRef.current) }, [])
+
   // ── Measurements and tools: Length (L), Arrow (Y) ──────────────────────────────────────────────────────────
   const [measures, setMeasures] = useState<Measure[]>([])
   const [selected, setSelected] = useState<number | null>(null)
@@ -672,8 +707,10 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
       acc = 0
       const vp = getViewport() as (Types.IVolumeViewport & { getZoom?: () => number; setZoom?: (z: number) => void }) | undefined
       if (!vp?.getZoom || !vp.setZoom) return
+      interactingRef.current()
       vp.setZoom(vp.getZoom() * (zoomIn ? WHEEL_ZOOM : 1 / WHEEL_ZOOM))
       vp.render()
+      settleFnRef.current()
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
@@ -835,11 +872,29 @@ export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
           ]} />
         <span className="mpr-tb-sep" />
         <ToolButton icon={IconVolume3d} label="3D presets" iconOpensMenu menu={presetsMenu} menuLabel="3D presets" />
+        <ToolButton icon={IconSettings} label="Settings" iconOpensMenu menuLabel="Settings" menu={(): MenuEntry[] => [
+          { kind: 'item', id: 'vr-gpu', label: 'GPU (WebGL)', checked: true, title: 'Telerad renders 3D with the GPU (WebGL)', onSelect: () => {} },
+          { kind: 'separator' },
+          { kind: 'submenu', id: 'vr-progressive', label: 'Progressive rendering', items: PROGRESSIVE_OPTIONS.map((o) => (
+            { kind: 'item' as const, id: `vr-prog-${o.id}`, label: o.label, checked: progressive === o.id, onSelect: () => chooseProgressive(o.id) })) },
+        ]} />
         <span className="tb-spacer" />
         {error && <span className="error">{error}</span>}
         <ToolButton icon={IconFullscreen} label="Full screen mode" onClick={toggleFullScreen} />
       </div>
-      <div className="vr-pane" onPointerDownCapture={startDrag} onContextMenu={(e) => e.preventDefault()}>
+      <div
+        className="vr-pane"
+        onPointerDownCapture={(e) => {
+          // Any drag that turns, moves, zooms or re-windows the view (not drawing an area or a measurement).
+          if (!(e.button === 0 && (leftTool === 'scalpel' || leftTool === 'length' || leftTool === 'arrow'))) {
+            interacting()
+            const up = () => { window.removeEventListener('pointerup', up); settle() }
+            window.addEventListener('pointerup', up)
+          }
+          startDrag(e)
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
         <div ref={elementRef} className="viewport mpr-canvas vr-canvas" />
         {showOverlay && volumeReady && (<>
           <span className="mpr-pane-label">{preset.kind}</span>

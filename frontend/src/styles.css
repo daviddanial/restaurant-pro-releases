@@ -3206,3 +3206,5 @@ body.telerad-distraction-free .topbar { display: none; }
 /* RadiAnt's VR toolbar fits one row in the 640 px window. */
 .vr-root .mpr-toolbar { flex-wrap: nowrap; gap: 0; padding: 2px 4px; overflow: hidden; }
 .vr-root .mpr-toolbar .mpr-tb-sep { margin: 4px 3px; }
+/* With Settings (gear) added, the row still fits 640 px: a little less side padding per button. */
+.vr-root .mpr-toolbar .tb-btn { min-width: 1.85rem; padding-left: 4px; padding-right: 4px; }
