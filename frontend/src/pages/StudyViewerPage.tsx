@@ -37,6 +37,7 @@ import { OpenMultipleSeriesDialog } from '../components/OpenMultipleSeriesDialog
 import { slotsForSeries, type OpenSeriesRow } from '../openMultipleSeries'
 import { lowestImage, splitParts } from '../splitSeries'
 import { canReformat, type ReformatPlane } from '../reformat'
+import type { ImagePlane } from '../crossRef'
 import { ReformatViewport } from '../components/ReformatViewport'
 import {
   IconAnnotations,
@@ -663,6 +664,17 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     setSlots(r.slots)
     setActiveSlotId(r.activeId)
   }, [allClosed, slots, activeSlotId, studyOf])
+  // RadiAnt cross reference lines (Ctrl+F12): the active panel's current image plane, drawn in the other panels.
+  const panePlanesRef = useRef(new Map<string, ImagePlane | null>())
+  const [crossSource, setCrossSource] = useState<ImagePlane | null>(null)
+  const activeSlotIdRef = useRef(activeSlotId)
+  activeSlotIdRef.current = activeSlotId
+  const onPanePlane = useCallback((slotId: string, plane: ImagePlane | null) => {
+    panePlanesRef.current.set(slotId, plane)
+    if (slotId === activeSlotIdRef.current) setCrossSource(plane)
+  }, [])
+  useEffect(() => { setCrossSource(panePlanesRef.current.get(activeSlotId) ?? null) }, [activeSlotId])
+
   /**
    * RadiAnt MPR ▾ Coronal (Ctrl+Alt+1) / Sagittal (Ctrl+Alt+2) / Axial (Ctrl+Alt+3) on the active panel only.
    * Axial goes back to the original images at image 1 (as RadiAnt).
@@ -946,6 +958,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
   const runAnnotationCommand = useCallback((id: ShortcutId) => {
     if (id === 'annot.toggle') toggleAnnotationsDisplay('annotations')
+    else if (id === 'annot.crossRef') toggleAnnotationsDisplay('crossRef')
     else if (id === 'annot.hidePatient') toggleAnnotationsDisplay('hidePatient')
     else if (id === 'annot.hideMeasurements') toggleAnnotationsDisplay('hideMeasurements')
     else if (id === 'annot.dicomTags') showDicomTags()
@@ -964,6 +977,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     if (id === '-') return { kind: 'separator' }
     const sc = getShortcut(id)
     const checked = id === 'annot.toggle' ? display.annotations
+      : id === 'annot.crossRef' ? display.crossRef
       : id === 'annot.hidePatient' ? display.hidePatient
         : id === 'annot.hideMeasurements' ? display.hideMeasurements : undefined
     const linux = id === 'annot.dicomTags' && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)
@@ -1376,6 +1390,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                       onCameraChange={() => onPaneCamera(slot.id)}
                       onWindowChange={(w) => onPaneWindow(slot.id, w)}
                       onToggleSync={cycleSync}
+                      crossRef={display.crossRef && !isActive && !maximizedId ? crossSource : null}
+                      onPlane={(plane) => onPanePlane(slot.id, plane)}
                     />
                   </ViewportPane>
                 )
@@ -1528,6 +1544,8 @@ function SlotViewport({
   onCameraChange,
   onWindowChange,
   onToggleSync,
+  crossRef = null,
+  onPlane,
 }: {
   detail: StudyDetail
   slot: ViewportSlot
@@ -1542,6 +1560,8 @@ function SlotViewport({
   onCameraChange: () => void
   onWindowChange: (w: { center: number; width: number; invert: boolean }) => void
   onToggleSync: () => void
+  crossRef?: ImagePlane | null
+  onPlane?: (plane: ImagePlane | null) => void
 }) {
   const study = detail.study
   const series = slotSeriesOf(detail, slot)
@@ -1578,6 +1598,8 @@ function SlotViewport({
         active={active}
         showToolbar={showToolbar}
         onSeriesStep={onSeriesStep}
+        crossRef={crossRef}
+        onPlane={onPlane}
       />
     )
   }
@@ -1603,6 +1625,8 @@ function SlotViewport({
       onCameraChange={onCameraChange}
       onWindowChange={onWindowChange}
       onToggleSync={onToggleSync}
+      crossRef={crossRef}
+      onPlane={onPlane}
     />
   )
 }

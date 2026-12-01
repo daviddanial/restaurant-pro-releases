@@ -5,11 +5,12 @@ import { useSyncExternalStore } from 'react'
  *  - annotations (F12): the text overlay of the panes (W/L, zoom, image counter…)
  *  - hidePatient (Shift+F12): patient identifiers shown as *** (RadiAnt: name, ID, sex, institution)
  *  - hideMeasurements (Alt+F12): measurements not drawn; the tools keep working
+ *  - crossRef (Ctrl+F12): cross reference lines (RadiAnt: on by default)
  */
-export type AnnotationsDisplay = { annotations: boolean; hidePatient: boolean; hideMeasurements: boolean }
+export type AnnotationsDisplay = { annotations: boolean; hidePatient: boolean; hideMeasurements: boolean; crossRef: boolean }
 
 const KEY = 'telerad.annotationsDisplay'
-const DEFAULTS: AnnotationsDisplay = { annotations: true, hidePatient: false, hideMeasurements: false }
+const DEFAULTS: AnnotationsDisplay = { annotations: true, hidePatient: false, hideMeasurements: false, crossRef: true }
 
 let state: AnnotationsDisplay | null = null
 const listeners = new Set<() => void>()
@@ -22,6 +23,7 @@ export function getAnnotationsDisplay(): AnnotationsDisplay {
         annotations: typeof raw.annotations === 'boolean' ? raw.annotations : DEFAULTS.annotations,
         hidePatient: typeof raw.hidePatient === 'boolean' ? raw.hidePatient : DEFAULTS.hidePatient,
         hideMeasurements: typeof raw.hideMeasurements === 'boolean' ? raw.hideMeasurements : DEFAULTS.hideMeasurements,
+        crossRef: typeof raw.crossRef === 'boolean' ? raw.crossRef : DEFAULTS.crossRef,
       }
     } catch {
       state = { ...DEFAULTS }

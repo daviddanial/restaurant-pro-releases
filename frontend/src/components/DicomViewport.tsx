@@ -1,3 +1,5 @@
+import { CrossRefLine, useCrossRef } from './CrossRefLine'
+import { planeFromModule, type ImagePlane } from '../crossRef'
 import { setFlips } from '../cornerstone/flips'
 import type { TicSource } from '../timeIntensity'
 import { useAnnotationsDisplay } from '../annotationsDisplay'
@@ -258,6 +260,10 @@ type Props = {
   onCameraChange?: () => void
   /** The user changed this pane's window or Negative (not caused by sync or loading). */
   onWindowChange?: (w: WindowSyncState) => void
+  /** RadiAnt cross reference lines: the active panel's image plane, drawn where it cuts this panel. */
+  crossRef?: ImagePlane | null
+  /** This panel's current image plane (for the cross reference lines of the other panels). */
+  onPlane?: (plane: ImagePlane | null) => void
 }
 
 export type ViewportPersistence = {
@@ -516,6 +522,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   onCameraChange,
   onWindowChange,
   onToggleSync,
+  crossRef = null,
+  onPlane,
 }: Props, ref) {
   const onToggleSyncRef = useRef(onToggleSync)
   onToggleSyncRef.current = onToggleSync
@@ -676,6 +684,14 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
     if (!engine) return null
     return engine.getViewport(viewportId) as Types.IStackViewport
   }, [renderingEngineId, viewportId])
+
+  // RadiAnt cross reference lines: this panel's image plane, and the active panel's line over it.
+  const ownPlane = useCallback((): ImagePlane | null => {
+    const imageId = getViewport()?.getCurrentImageId()
+    if (!imageId) return null
+    return planeFromModule(metaData.get('imagePlaneModule', imageId) as Parameters<typeof planeFromModule>[0], studyUid)
+  }, [getViewport, studyUid])
+  const crossSeg = useCrossRef({ elementRef, ready, getViewport, ownPlane, source: crossRef, onPlane })
 
   /** Apply the mouse bindings (RadiAnt slots) to this pane's Cornerstone tools. */
   const applyBindings = useCallback((m: MouseState) => {
@@ -2528,6 +2544,7 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
         tabIndex={0}
         onContextMenu={onAnnotationContextMenu}
       />
+      <CrossRefLine seg={crossSeg} />
       {previewUrl && loading && (
         <>
           <img

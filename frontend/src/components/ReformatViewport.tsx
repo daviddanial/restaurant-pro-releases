@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import {
   Enums,
   RenderingEngine,
+  metaData,
   cache,
   setVolumesForViewports,
   utilities,
@@ -36,6 +37,8 @@ import {
 } from '../mouseBindings'
 import { orientationLetters, sliceSpacingAlong, volumeAlignedOrientation, type ReformatPlane } from '../reformat'
 import { useAnnotationsDisplay } from '../annotationsDisplay'
+import { CrossRefLine, useCrossRef } from './CrossRefLine'
+import { planeFromView, type ImagePlane, type V3 } from '../crossRef'
 
 /** Ctrl+wheel zoom step, as the stack panels. */
 const ZOOM_STEP = 1.25
@@ -50,7 +53,7 @@ const ZOOM_STEP = 1.25
  * follow the shared RadiAnt bindings for Browse, Window, Pan and Zoom (Ctrl+left = window). Measurements, key images,
  * export and sync stay on the original images (Axial).
  */
-export function ReformatViewport({ studyUid, seriesUid, instances, plane, active, showToolbar, onSeriesStep }: {
+export function ReformatViewport({ studyUid, seriesUid, instances, plane, active, showToolbar, onSeriesStep, crossRef = null, onPlane }: {
   studyUid: string
   seriesUid: string
   instances: MprInstance[]
@@ -59,6 +62,9 @@ export function ReformatViewport({ studyUid, seriesUid, instances, plane, active
   showToolbar: boolean
   /** ← → Home End: previous / next / first / last series, which also leaves the reformat (RadiAnt). */
   onSeriesStep?: (step: SeriesStep) => void
+  /** RadiAnt cross reference lines: the active panel's plane drawn here, and this panel's own plane reported. */
+  crossRef?: ImagePlane | null
+  onPlane?: (plane: ImagePlane | null) => void
 }) {
   const reactId = useId().replace(/:/g, '')
   const engineId = `telerad-reformat-re-${reactId}`
@@ -82,6 +88,25 @@ export function ReformatViewport({ studyUid, seriesUid, instances, plane, active
     () => engineRef.current?.getViewport(viewportId) as Types.IVolumeViewport | undefined,
     [viewportId],
   )
+
+  // Cross reference lines: the slice this panel shows covers the whole volume, through the camera's focal point.
+  const ownPlane = useCallback((): ImagePlane | null => {
+    const vp = getViewport()
+    const vol = cache.getVolume(volumeId) as unknown as { dimensions?: number[]; spacing?: number[]; origin?: number[]; direction?: number[] } | undefined
+    if (!vp || !vol?.dimensions || !vol.spacing || !vol.origin || !vol.direction) return null
+    const cam = vp.getCamera()
+    if (!cam.focalPoint || !cam.viewUp || !cam.viewPlaneNormal) return null
+    const d = Array.from(vol.direction)
+    const corners: V3[] = []
+    for (const i of [0, vol.dimensions[0] - 1]) for (const j of [0, vol.dimensions[1] - 1]) for (const k of [0, vol.dimensions[2] - 1]) {
+      const a = [i * vol.spacing[0], j * vol.spacing[1], k * vol.spacing[2]]
+      corners.push([0, 1, 2].map((r) => vol.origin![r] + a[0] * d[r] + a[1] * d[3 + r] + a[2] * d[6 + r]) as V3)
+    }
+    const m = metaData.get('imagePlaneModule', imageIds[0]) as { frameOfReferenceUID?: string } | undefined
+    return planeFromView(cam.focalPoint as unknown as V3, cam.viewUp as unknown as V3, cam.viewPlaneNormal as unknown as V3, corners,
+      { frameOfReferenceUid: m?.frameOfReferenceUID ?? null, studyUid })
+  }, [getViewport, volumeId, imageIds, studyUid])
+  const crossSeg = useCrossRef({ elementRef, ready, getViewport, ownPlane, source: crossRef, onPlane })
 
   /** Overlay: Im n/N, window, slice spacing (RadiAnt "T: 0.5mm"), orientation letters. */
   const refreshHud = useCallback(() => {
@@ -312,6 +337,7 @@ export function ReformatViewport({ studyUid, seriesUid, instances, plane, active
   return (
     <div className="viewport reformat-viewport" onContextMenu={(e) => e.preventDefault()}>
       <div ref={elementRef} className="viewport-canvas cs-viewport" data-plane={plane} />
+      <CrossRefLine seg={crossSeg} />
       {hud && display.annotations && (
         <>
           <div className="viewport-hud">
