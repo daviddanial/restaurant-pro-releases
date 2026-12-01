@@ -850,3 +850,39 @@ dialog's "Telerad opens up to …" note now only shows above 25).
 
 Browser (synthetic studies): F4 7 → 4 + 3, 10 → 4 + 4 + 2, 16 → 6 + 6 + 4, 25 → 7 + 7 + 7 + 4, all panels drawn;
 Split series 12 PHASES → 4 + 4 + 4, parts at 10 / 10, last active; Ctrl+click → 5 + 5 + 3, 5 + 5 + 4; no console errors.
+
+## Card "3D MPR window: Save, Print, Measurements, Settings" (done, FR-VW-044), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay (3D MPR window):
+- Save ▾: Save image Ctrl+E = the **active pane** as a JPEG at its size (400 × 281), overlay, lines and colour square
+  included, named `3D_MPR_-_<window title>_0000.jpg`; Save all images Shift+E = **all panes in one JPEG** (800 × 562,
+  the whole pane area); Copy to clipboard Ctrl+C / Copy all to clipboard Shift+C. Print ▾: Print Ctrl+P · Print all
+  Ctrl+Shift+P (system dialog). (Two test JPEGs landed on the Desktop — the folder dialog ignored a typed path — and
+  were moved to the scratchpad.)
+- Measurements and tools ▾: Length L · Ellipse E · Rectangle U · Closed polygon G · Open polygon O · Angle A · Arrow Y.
+  The look is the main viewer's ("8.82 cm"; ellipse "Mean=-112.82 SD=396.37 / Max=140 Min=-1062 / Area=20.58 cm²",
+  **no pixel count**).
+- A measurement belongs to its pane's slice: scrolling that pane removes it and scrolling back does not bring it back.
+  Scrolling another pane, a window change, a zoom drag and F2 (MIP 10 mm) keep it — with MIP the values are
+  recomputed on the MIP (Max 140 → 164). Reset scene (Ctrl+R) removes all. (A 3D-rotate drag in the axial pane did not
+  turn it in this test, so "turning removes" is taken from the scroll rule.)
+- Settings: ✓ CPU │ Progressive rendering ▸ (as the 3D VR window).
+
+Telerad (`cornerstone/mprMeasureTools.ts`, `domCapture.ts`, `MprViewer`): the same Save ▾ / Print ▾ (print preview),
+Measurements ▾ (Length, Ellipse, Rectangle, Angle, Arrow without text and with the head at the release point; Closed /
+Open polygon greyed — Telerad has no polygon tool yet, also not in the main viewer), keys L E U A Y, Delete removes the
+selected one, removal when the pane's slice or plane changes, Ctrl+R removes all, closing the window removes them.
+Each MPR window has its own copies of the tools (own tool names), so its measurements are never drawn in the main
+viewer or another MPR window and never saved with the study. Settings ▾ as the 3D VR window (one stored choice;
+progressive rendering on the 3D pane). The toolbar stays one row (slice-count text removed, buttons a little narrower).
+Remaining difference: with a MIP / MinIP / Avg slab Cornerstone keeps measuring the voxels of the slice itself, while
+RadiAnt recomputes on the projection.
+
+Browser (P04): toolbar one row with Save, Print, Measurements, Settings; Length "10.68 cm" / "9.64 cm"; kept when the
+sagittal pane scrolls, removed when the axial pane scrolls, not back after scrolling back; Ellipse / Rectangle labels
+without "(… px)"; Angle "67.8 °"; Arrow without text box; F2 → MIP 10.0mm keeps the ellipse; Delete removes the
+selected rectangle; Ctrl+E → `3D_MPR_-_…_0000.jpg` 398 × 265 (= the pane), Shift+E → `…_0001.jpg` 798 × 531 (= all
+panes, lines, measurements, squares, text); Ctrl+Shift+P → print preview with the 798-wide image; Ctrl+R and closing the
+window leave no measurements; nothing shown in the main viewer; no console errors. Found and fixed on the way: Save all
+first painted the panes' dark backgrounds over their images; an ellipse drawn partly outside the image gets no values
+(Cornerstone, as in the main viewer before its fix).

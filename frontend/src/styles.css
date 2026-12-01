@@ -803,6 +803,7 @@ button, input, select, textarea {
   padding: 0.15rem 0.3rem;
 }
 .mpr-root {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -3188,6 +3189,7 @@ body.telerad-distraction-free .topbar { display: none; }
 .mpr-toolbar .tb-btn { color: #cbd5e1; }
 .mpr-tb-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: #334155; }
 .mpr-root.mpr-tool-thickness .mpr-pane:not(.mpr-fourth) .viewport { cursor: ns-resize; }
+.mpr-root:is(.mpr-tool-length, .mpr-tool-ellipse, .mpr-tool-rectangle, .mpr-tool-angle, .mpr-tool-arrow) .mpr-pane:not(.mpr-fourth) .viewport { cursor: crosshair; }
 
 /* RadiAnt cross reference lines (Ctrl+F12): the active panel's image where it cuts this panel. */
 .cross-ref-line { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: visible; }
@@ -3222,5 +3224,9 @@ body.telerad-distraction-free .topbar { display: none; }
 /* RadiAnt's VR toolbar fits one row in the 640 px window. */
 .vr-root .mpr-toolbar { flex-wrap: nowrap; gap: 0; padding: 2px 4px; overflow: hidden; }
 .vr-root .mpr-toolbar .mpr-tb-sep { margin: 4px 3px; }
+/* RadiAnt's MPR toolbar is one row in the 800 px window. */
+.mpr-window .mpr-root:not(.vr-root) .mpr-toolbar { gap: 0; padding: 2px 4px; }
+.mpr-window .mpr-root:not(.vr-root) .mpr-toolbar .mpr-tb-sep { margin: 4px 3px; }
+.mpr-window .mpr-root:not(.vr-root) .mpr-toolbar .tb-btn { min-width: 1.85rem; padding-left: 4px; padding-right: 4px; }
 /* With Settings (gear) added, the row still fits 640 px: a little less side padding per button. */
 .vr-root .mpr-toolbar .tb-btn { min-width: 1.85rem; padding-left: 4px; padding-right: 4px; }
