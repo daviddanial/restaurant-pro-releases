@@ -46,6 +46,7 @@ export type ShortcutId =
   // Split screen ▾ (panels)
   | 'panel.openMultiple'
   | 'mpr.coronal'
+  | 'view.vr3d'
   | 'mpr.sagittal'
   | 'mpr.axial'
   | 'panel.splitSeries'
@@ -211,6 +212,7 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
 
   { id: 'measure.timeIntensity', label: 'Generate time-intensity curve', combos: [k('KeyE', ctrlShift)], group: 'Edit measurements' },
   { id: 'panel.openMultiple', label: 'Open multiple series', combos: [k('F4')], group: 'Images and series' },
+  { id: 'view.vr3d', label: '3D Volume Rendering', combos: [k('F3')], group: 'Images and series' },
   { id: 'mpr.coronal', label: 'Coronal', combos: [k('Digit1', { ctrl: true, alt: true }), k('Numpad1', { ctrl: true, alt: true })], group: 'Images and series' },
   { id: 'mpr.sagittal', label: 'Sagittal', combos: [k('Digit2', { ctrl: true, alt: true }), k('Numpad2', { ctrl: true, alt: true })], group: 'Images and series' },
   { id: 'mpr.axial', label: 'Axial', combos: [k('Digit3', { ctrl: true, alt: true }), k('Numpad3', { ctrl: true, alt: true })], group: 'Images and series' },
@@ -258,7 +260,7 @@ export const BROWSE_MENU: readonly (ShortcutId | '-')[] = [
 export const PAGE_COMMANDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>([
   'file.worklist', 'file.export', 'view.fullscreen',
   'annot.toggle', 'annot.crossRef', 'annot.hidePatient', 'annot.hideMeasurements', 'annot.dicomTags',
-  'measure.timeIntensity', 'panel.openMultiple', 'panel.splitSeries', 'mpr.coronal', 'mpr.sagittal', 'mpr.axial', 'panel.close', 'panel.closeAll',
+  'measure.timeIntensity', 'panel.openMultiple', 'panel.splitSeries', 'mpr.coronal', 'mpr.sagittal', 'mpr.axial', 'view.vr3d', 'panel.close', 'panel.closeAll',
   'view.seriesBar', 'view.toolbar', 'view.distractionFree',
 ])
 
