@@ -39,8 +39,21 @@ import { DEFAULT_3D_PRESET, RADIANT_3D_PRESETS, find3DPreset, toViewportPreset, 
 import { CUBE_FACES, VR_VIEWS, anglesText, rewindowPoints, vrAngles } from '../vrView'
 import { dragRotation, rotateCamera, type V3 } from '../mprRotate'
 import { orientationLetters } from '../reformat'
+import {
+  EMPTY_HISTORY, activeCuts, canRedo, canUndo, clearHistory, cutSlice, polygonMask, pushStep, redo, undo,
+  type Cut, type Pt, type ScalpelHistory,
+} from '../vrScalpel'
 
-type LeftTool = 'rotate3d' | 'roll' | 'pan' | 'zoom' | 'window'
+type LeftTool = 'rotate3d' | 'roll' | 'pan' | 'zoom' | 'window' | 'scalpel'
+/** One wheel step (as Ctrl+wheel in the panels). */
+const WHEEL_ZOOM = 1.25
+/** Drop a cut copy: the volume and its slice images. */
+function dropLocalVolume(id: string) {
+  const vol = cache.getVolume(id) as unknown as { imageIds?: string[] } | undefined
+  const ids = vol?.imageIds ?? []
+  try { cache.removeVolumeLoadObject(id) } catch { /* ignore */ }
+  for (const imageId of ids) { try { cache.removeImageLoadObject(imageId, { force: true }) } catch { /* ignore */ } }
+}
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const scale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s]
@@ -65,6 +78,9 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
   const viewportId = `telerad-vr-vp-${reactId}`
   const toolGroupId = `telerad-vr-tg-${reactId}`
   const volumeId = `cornerstoneStreamingImageVolume:vr-${reactId}`
+  /** This window's own copy of the volume once something is cut (the main viewer and MPR windows stay whole). */
+  const cutVolumeId = `vr-cut-${reactId}`
+  const shownVolRef = useRef(volumeId)
   const elementRef = useRef<HTMLDivElement | null>(null)
   const engineRef = useRef<RenderingEngine | null>(null)
   const [ready, setReady] = useState(false)
@@ -117,6 +133,8 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
       try { engineRef.current?.destroy() } catch { /* ignore */ }
       engineRef.current = null
       try { cache.removeVolumeLoadObject(volumeId) } catch { /* ignore */ }
+      dropLocalVolume(cutVolumeId)
+      cutDataRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one engine per window
   }, [])
@@ -219,9 +237,10 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
         type: viewKind === 'mip' ? Enums.ViewportType.ORTHOGRAPHIC : Enums.ViewportType.VOLUME_3D,
         defaultOptions: { orientation: Enums.OrientationAxis.CORONAL, background: [0, 0, 0] as Types.Point3 },
       })
+      const shown = shownVolRef.current
       await setVolumesForViewports(engine, [viewKind === 'mip'
-        ? { volumeId, blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND, slabThickness: 10000 }
-        : { volumeId }], [viewportId])
+        ? { volumeId: shown, blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND, slabThickness: 10000 }
+        : { volumeId: shown }], [viewportId])
       if (cancelled) return
       tg?.addViewport(viewportId, engineId)
       getViewport()?.resetCamera()
@@ -235,7 +254,100 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
       setKindReady((n) => n + 1)
     })().catch(() => {})
     return () => { cancelled = true }
-  }, [volumeReady, viewKind, getViewport, setView, addOrientationCube, engineId, viewportId, volumeId, toolGroupId])
+  }, [volumeReady, viewKind, getViewport, setView, addOrientationCube, engineId, viewportId, toolGroupId])
+
+  // ── Scalpel (S) ──────────────────────────────────────────────────────────────────────────────────────────────
+  const [area, setArea] = useState<Pt[] | null>(null)
+  const [history, setHistory] = useState<ScalpelHistory>(EMPTY_HISTORY)
+  const appliedRef = useRef<Cut[]>([])
+  const cutDataRef = useRef<{ data: Int16Array | Float32Array | Uint16Array | Uint8Array; fill: number } | null>(null)
+
+  /** Show another volume in the 3D view, keeping the camera and the preset. */
+  const showVolume = useCallback(async (id: string) => {
+    const engine = engineRef.current
+    const cam = getViewport()?.getCamera()
+    if (!engine || shownVolRef.current === id) return
+    await setVolumesForViewports(engine, [shownKindRef.current === 'mip'
+      ? { volumeId: id, blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND, slabThickness: 10000 }
+      : { volumeId: id }], [viewportId])
+    shownVolRef.current = id
+    if (cam) getViewport()?.setCamera(cam)
+    setKindReady((n) => n + 1)
+  }, [getViewport, viewportId])
+
+  // The volume follows the cuts in effect: new cuts are applied on top; after an undo it is rebuilt from the
+  // original; with no cuts the original volume is shown again and the copy dropped.
+  useEffect(() => {
+    if (!volumeReady) return
+    const cuts = activeCuts(history)
+    const applied = appliedRef.current
+    if (cuts.length === applied.length && cuts.every((c, i) => c === applied[i])) return
+    ;(async () => {
+      const orig = cache.getVolume(volumeId) as unknown as {
+        dimensions: Types.Point3; spacing: Types.Point3; origin: Types.Point3; direction: Types.Mat3; metadata: never
+        imageIds: string[]; voxelManager: { getCompleteScalarDataArray: () => ArrayLike<number>; getRange?: () => [number, number] }
+      } | undefined
+      if (!orig) return
+      if (!cuts.length) {
+        await showVolume(volumeId)
+        dropLocalVolume(cutVolumeId)
+        cutDataRef.current = null
+        appliedRef.current = []
+        return
+      }
+      const [nx, ny, nz] = orig.dimensions
+      const slice = nx * ny
+      let todo = cuts
+      if (!cutDataRef.current) {
+        const data = orig.voxelManager.getCompleteScalarDataArray() as Int16Array
+        const fill = orig.voxelManager.getRange?.()[0] ?? -3024
+        dropLocalVolume(cutVolumeId)
+        volumeLoader.createLocalVolume(cutVolumeId, {
+          metadata: orig.metadata, dimensions: orig.dimensions, spacing: orig.spacing, origin: orig.origin, direction: orig.direction, scalarData: data,
+        })
+        cutDataRef.current = { data, fill }
+      } else if (applied.length <= cuts.length && applied.every((c, i) => c === cuts[i])) {
+        todo = cuts.slice(applied.length)
+      } else {
+        // Back to the original voxels, then all cuts again.
+        const { data } = cutDataRef.current
+        for (let k = 0; k < nz; k++) {
+          const src = (cache.getImage(orig.imageIds[k]) as unknown as { voxelManager?: { getScalarData: () => ArrayLike<number> } } | undefined)?.voxelManager?.getScalarData()
+          if (src) data.set(src as never, k * slice)
+        }
+      }
+      const { data, fill } = cutDataRef.current
+      const local = cache.getVolume(cutVolumeId) as unknown as { vtkOpenGLTexture: { setUpdatedFrame: (k: number) => void; modified: () => void } } | undefined
+      const rebuilt = todo === cuts && applied.length > 0
+      for (let k = 0; k < nz; k++) {
+        const view = data.subarray(k * slice, (k + 1) * slice)
+        let changed = rebuilt
+        for (const c of todo) changed = cutSlice(view, nx, ny, k, c, fill) || changed
+        if (changed) local?.vtkOpenGLTexture.setUpdatedFrame(k)
+      }
+      appliedRef.current = cuts
+      if (shownVolRef.current !== cutVolumeId) await showVolume(cutVolumeId)
+      else getViewport()?.render()
+    })().catch((err) => setError(err instanceof Error ? err.message : 'Cut failed'))
+  }, [volumeReady, history, volumeId, cutVolumeId, showVolume, getViewport])
+
+  /** Cut inside (Del) / Cut outside (Enter): through the whole depth along the view direction. */
+  const cutArea = (mode: Cut['mode']) => {
+    const vp = getViewport()
+    const el = elementRef.current
+    const vol = cache.getVolume(volumeId) as unknown as { imageData?: { indexToWorld: (ijk: number[]) => number[] } } | undefined
+    if (!area || !vp || !el || !vol?.imageData) return
+    const w = el.clientWidth
+    const h = el.clientHeight
+    const at = (ijk: number[]) => vp.worldToCanvas(vol.imageData!.indexToWorld(ijk) as Types.Point3) as unknown as Pt
+    const o = at([0, 0, 0])
+    const step = (ijk: number[]): Pt => { const p = at(ijk); return [(p[0] - o[0]) / 100, (p[1] - o[1]) / 100] }
+    const cut: Cut = { mode, mask: polygonMask(area, w, h), w, h, proj: { o, di: step([100, 0, 0]), dj: step([0, 100, 0]), dk: step([0, 0, 100]) } }
+    setArea(null)
+    setHistory((hst) => pushStep(hst, { kind: 'cut', cut }))
+  }
+  /** Restore volume (Ctrl+Alt+0) — also part of Reset scene; a step of the history, as RadiAnt. */
+  const restoreVolume = () => setHistory((h) => (activeCuts(h).length ? pushStep(h, { kind: 'restore' }) : h))
 
   // Preset at the current window: the colour / opacity curve, or the MIP window (Inverse: dark on white).
   useEffect(() => {
@@ -281,6 +393,23 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
   /** 3D rotate (R) at one radian per 360 px (RadiAnt: 200 px right → L-R −31.8°), and Adjust window (W). */
   const startDrag = (e: React.PointerEvent) => {
     if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.altKey) return
+    if (leftTool === 'scalpel') {
+      const el = elementRef.current
+      if (!el) return
+      e.preventDefault()
+      const r = el.getBoundingClientRect()
+      const pts: Pt[] = [[e.clientX - r.left, e.clientY - r.top]]
+      setArea([...pts])
+      const move = (ev: PointerEvent) => { pts.push([ev.clientX - r.left, ev.clientY - r.top]); setArea([...pts]) }
+      const up = () => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+        setArea(pts.length >= 3 ? [...pts] : null)
+      }
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+      return
+    }
     if (leftTool !== 'rotate3d' && leftTool !== 'window') return
     let last = { x: e.clientX, y: e.clientY }
     const move = (ev: PointerEvent) => {
@@ -306,6 +435,27 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
   }
+
+  // Wheel zooms the 3D view (card 8.4): up = closer, 1.25 per step as Ctrl+wheel in the panels; Ctrl+wheel the same.
+  useEffect(() => {
+    const el = elementRef.current
+    if (!el || !volumeReady) return
+    let acc = 0
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      acc += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY
+      if (Math.abs(acc) < 40) return // trackpads send many small steps
+      const zoomIn = acc < 0
+      acc = 0
+      const vp = getViewport() as (Types.IVolumeViewport & { getZoom?: () => number; setZoom?: (z: number) => void }) | undefined
+      if (!vp?.getZoom || !vp.setZoom) return
+      vp.setZoom(vp.getZoom() * (zoomIn ? WHEEL_ZOOM : 1 / WHEEL_ZOOM))
+      vp.render()
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [volumeReady, getViewport])
 
   // Overlay: angles and letters follow the camera.
   useEffect(() => {
@@ -334,6 +484,8 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
 
   const choosePreset = (name: string) => { const p = find3DPreset(name); setPresetName(p.name); setWin({ wl: p.wl, ww: p.ww }) }
   const resetScene = () => {
+    setArea(null)
+    restoreVolume()
     setWin({ wl: preset.wl, ww: preset.ww })
     getViewport()?.resetCamera()
     setView(VR_VIEWS[0].eye, VR_VIEWS[0].up)
@@ -360,7 +512,19 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
     const t = e.target as HTMLElement
     if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return
     const plain = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
-    const tools: Record<string, LeftTool> = { KeyR: 'rotate3d', KeyT: 'roll', KeyM: 'pan', KeyZ: 'zoom', KeyW: 'window' }
+    if (area && plain && (e.key === 'Delete' || e.key === 'Enter' || e.key === 'Escape')) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') setArea(null)
+      else cutArea(e.key === 'Delete' ? 'inside' : 'outside')
+      return
+    }
+    const ctrlOnly = e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
+    if (ctrlOnly && e.code === 'KeyZ') { e.preventDefault(); setHistory(undo); return }
+    if (ctrlOnly && e.code === 'KeyY') { e.preventDefault(); setHistory(redo); return }
+    if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'Digit0' || e.code === 'Numpad0')) { e.preventDefault(); restoreVolume(); return }
+    if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyZ') { e.preventDefault(); setHistory(clearHistory); return }
+    const tools: Record<string, LeftTool> = { KeyR: 'rotate3d', KeyT: 'roll', KeyM: 'pan', KeyZ: 'zoom', KeyW: 'window', KeyS: 'scalpel' }
     if (plain && tools[e.code]) { e.preventDefault(); setLeftTool(tools[e.code]); return }
     if (e.ctrlKey && !e.altKey && !e.shiftKey && e.code === 'KeyR') { e.preventDefault(); resetScene(); return }
     if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'Digit0' || e.code === 'Numpad0')) { e.preventDefault(); fitVolume(); return }
@@ -400,7 +564,13 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
         {toolBtn('pan', IconPan, 'Pan', 'M')}
         {toolBtn('zoom', IconZoom, 'Zoom', 'Z', () => [{ kind: 'item', id: 'vr-fit', label: 'Fit volume', shortcut: 'Ctrl+0', onSelect: fitVolume }])}
         {toolBtn('window', IconWindowLevel, 'Adjust window', 'W', () => [{ kind: 'item', id: 'vr-default-window', label: 'Default window', shortcut: '0', checked: win.wl === preset.wl && win.ww === preset.ww, onSelect: () => setWin({ wl: preset.wl, ww: preset.ww }) }])}
-        {soon('Scalpel', IconPencil, '8.5', 'S')}
+        {toolBtn('scalpel', IconPencil, 'Scalpel', 'S', (): MenuEntry[] => [
+          { kind: 'item', id: 'vr-restore', label: 'Restore volume', shortcut: 'Ctrl+Alt+0', disabled: !activeCuts(history).length, onSelect: restoreVolume },
+          { kind: 'separator' },
+          { kind: 'item', id: 'vr-undo', label: 'Undo', shortcut: 'Ctrl+Z', disabled: !canUndo(history), onSelect: () => setHistory(undo) },
+          { kind: 'item', id: 'vr-redo', label: 'Redo', shortcut: 'Ctrl+Y', disabled: !canRedo(history), onSelect: () => setHistory(redo) },
+          { kind: 'item', id: 'vr-clear-history', label: 'Clear history', shortcut: 'Ctrl+Shift+Alt+Z', disabled: !canUndo(history) && !canRedo(history), onSelect: () => setHistory(clearHistory) },
+        ])}
         <span className="mpr-tb-sep" />
         {soon('Measurements and tools', IconLength, '3D measurements')}
         <span className="mpr-tb-sep" />
@@ -422,6 +592,18 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
             <span className="mpr-letter right">{hud.letters.right}</span>
           </>)}
         </>)}
+        {area && (
+          <svg className="vr-scalpel-area" aria-hidden="true">
+            <polygon points={area.map((p) => p.join(',')).join(' ')} />
+          </svg>
+        )}
+        {area && area.length >= 3 && (
+          <div className="vr-scalpel-bar" role="toolbar" aria-label="Scalpel" onPointerDownCapture={(e) => e.stopPropagation()}>
+            <button type="button" onClick={() => cutArea('inside')}>Cut inside<small>Del</small></button>
+            <button type="button" onClick={() => cutArea('outside')}>Cut outside<small>Enter</small></button>
+            <button type="button" onClick={() => setArea(null)}>Clear area<small>Esc</small></button>
+          </div>
+        )}
         {!volumeReady && !error && <span className="vr-loading">Loading volume…</span>}
       </div>
     </div>

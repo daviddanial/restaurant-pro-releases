@@ -3183,6 +3183,14 @@ body.telerad-distraction-free .topbar { display: none; }
 .vr-angles { position: absolute; z-index: 2; right: 6px; bottom: 4px; font-size: 11px; color: rgba(248, 250, 252, 0.92); text-shadow: 0 1px 2px #000; pointer-events: none; }
 .vr-loading { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #94a3b8; font-size: 12px; }
 .vr-pane .mpr-pane-label, .vr-pane .mpr-pane-wl, .vr-pane .mpr-letter { z-index: 2; }
+/* RadiAnt Scalpel: green translucent area with a bright edge; the Cut inside / Cut outside / Clear area bar. */
+.vr-tool-scalpel .vr-pane { cursor: crosshair; }
+.vr-scalpel-area { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+.vr-scalpel-area polygon { fill: rgba(40, 190, 40, 0.5); stroke: #1aff1a; stroke-width: 1.5; stroke-linejoin: round; }
+.vr-scalpel-bar { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 4; display: flex; gap: 2px; padding: 4px 8px; background: rgba(70, 70, 70, 0.85); border: 1px solid #8a8a8a; }
+.vr-scalpel-bar button { display: flex; flex-direction: column; align-items: center; min-width: 118px; padding: 4px 10px; background: none; border: 0; color: #e8e8e8; font: 600 15px/1.2 system-ui, sans-serif; cursor: pointer; }
+.vr-scalpel-bar button:hover { background: rgba(255, 255, 255, 0.12); }
+.vr-scalpel-bar small { font-size: 10px; font-weight: 400; color: #bdbdbd; }
 /* RadiAnt's VR toolbar fits one row in the 640 px window. */
 .vr-root .mpr-toolbar { flex-wrap: nowrap; gap: 0; padding: 2px 4px; overflow: hidden; }
 .vr-root .mpr-toolbar .mpr-tb-sep { margin: 4px 3px; }
