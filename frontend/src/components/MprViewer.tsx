@@ -25,6 +25,11 @@ import {
   sliceNormalFromOrientation,
 } from '../spatialSync'
 import { presetsForModality } from '../wlPresets'
+import { DEFAULT_MPR_LAYOUT, MPR_LAYOUTS, PANE_COLORS, mprGrid, mprWindowText, nextMprLayout, paneArea, type MprLayout, type MprPane } from '../mprLayout'
+import { orientationLetters } from '../reformat'
+import { ToolButton } from './ToolButton'
+import { IconLayout2x2 } from '../icons'
+import type { MenuEntry } from './PopupMenu'
 
 export type MprInstance = {
   sopUid: string
@@ -44,12 +49,8 @@ type Props = {
   linkViews?: boolean
 }
 
-const PLANE_COLORS: Record<string, string> = {
-  axial: '#f97316',
-  sagittal: '#22c55e',
-  coronal: '#38bdf8',
-  fourth: '#a78bfa',
-}
+/** RadiAnt plane colours (squares and reference lines). */
+const PLANE_COLORS = PANE_COLORS
 
 const DEFAULT_SLAB_MM = 10
 const SLAB_OPTIONS_MM = [5, 10, 20] as const
@@ -162,6 +163,15 @@ export function MprViewer({
 
   fourthModeRef.current = fourthMode
   slabMmRef.current = slabMm
+
+  // RadiAnt panes: layout ▾ / F4, the active pane (white dot), one pane maximised (double-click / Enter).
+  const [layout, setLayout] = useState<MprLayout>(DEFAULT_MPR_LAYOUT)
+  const [maximized, setMaximized] = useState<MprPane | null>(null)
+  const [active, setActive] = useState<MprPane>('sagittal')
+  type PaneHud = { wl: { center: number; width: number } | null; letters: ReturnType<typeof orientationLetters> | null }
+  const [hud, setHud] = useState<Partial<Record<MprPane, PaneHud>>>({})
+  const defaultWlRef = useRef<Partial<Record<MprPane, { center: number; width: number }>>>({})
+  const show3d = layout === 'quad3d'
 
   const imageIds = useMemo(
     () => buildVolumeImageIds(studyUid, seriesUid, instances),
@@ -304,7 +314,7 @@ export function MprViewer({
 
         resizeObs = new ResizeObserver(() => {
           // Hidden (minimised window) → nothing to draw; resizing the window keeps zoom, pan and slices.
-          if (!axialEl.clientWidth || !axialEl.clientHeight) return
+          if (![axialEl, sagEl, corEl, fourthEl].some((e) => e.clientWidth && e.clientHeight)) return
           engine.resize(true, true)
         })
         resizeObs.observe(axialEl)
@@ -501,11 +511,14 @@ export function MprViewer({
 
     loadVolume()
     return () => { cancelled = true }
-  }, [ready, imageKey, imageIds, volumeId, planeIds])
+    // Keyed on the image list's content: the page re-renders with a new (equal) array, which must not reload
+    // the volume under the open panes (that broke the crosshairs: "reading '0'" in getSliceRange).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, imageKey, volumeId, planeIds])
 
-  // Live switch MIP ↔ VR / slab / VR preset after volume is up
+  // Live switch MIP ↔ VR / slab / VR preset after volume is up (only while the 3D layout shows that pane).
   useEffect(() => {
-    if (!volumeReady) return
+    if (!volumeReady || !show3d) return
     let cancelled = false
     ;(async () => {
       try {
@@ -517,7 +530,7 @@ export function MprViewer({
       }
     })()
     return () => { cancelled = true }
-  }, [volumeReady, fourthMode, slabMm, vrPreset, applyFourthMode])
+  }, [volumeReady, show3d, fourthMode, slabMm, vrPreset, applyFourthMode])
 
   // Toggle crosshair linking on the three planes
   useEffect(() => {
@@ -537,6 +550,70 @@ export function MprViewer({
       })
     }
   }, [linkViews, ready, planeToolGroupId, syncFourthToPlanes])
+
+  // Overlay per pane (RadiAnt): window bottom-left ("[D]" while it is the image's own), orientation letters.
+  useEffect(() => {
+    if (!volumeReady) return
+    const els: Partial<Record<MprPane, HTMLDivElement | null>> = {
+      axial: axialRef.current, sagittal: sagittalRef.current, coronal: coronalRef.current, fourth: fourthRef.current,
+    }
+    let frame = 0
+    const compute = () => {
+      frame = 0
+      const engine = engineRef.current
+      if (!engine) return
+      const next: Partial<Record<MprPane, PaneHud>> = {}
+      for (const pane of Object.keys(els) as MprPane[]) {
+        const vp = engine.getViewport(viewportIds[pane]) as Types.IVolumeViewport | undefined
+        if (!vp) continue
+        try {
+          const voi = (vp.getProperties() as { voiRange?: { lower: number; upper: number } }).voiRange
+          const w = voi ? utilities.windowLevel.toWindowLevel(voi.lower, voi.upper) : null
+          const wl = w ? { center: w.windowCenter, width: w.windowWidth } : null
+          if (wl && !defaultWlRef.current[pane]) defaultWlRef.current[pane] = wl
+          const cam = vp.getCamera()
+          const fp = cam.focalPoint as unknown as number[] | undefined
+          const letters = fp && pane !== 'fourth'
+            ? orientationLetters(fp, (pt) => vp.worldToCanvas(pt as Types.Point3) as unknown as number[])
+            : null
+          next[pane] = { wl, letters }
+        } catch { /* pane not ready */ }
+      }
+      setHud(next)
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(compute) }
+    const events = [Enums.Events.CAMERA_MODIFIED, Enums.Events.VOI_MODIFIED, Enums.Events.IMAGE_RENDERED]
+    for (const el of Object.values(els)) for (const ev of events) el?.addEventListener(ev, schedule)
+    schedule()
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      for (const el of Object.values(els)) for (const ev of events) el?.removeEventListener(ev, schedule)
+    }
+  }, [volumeReady, viewportIds])
+
+  // F4 next layout, Enter maximise / restore the active pane (keys of this window).
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const t = e.target as HTMLElement
+    if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON') return
+    if (e.key === 'F4' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+      e.preventDefault()
+      setMaximized(null)
+      setLayout((l) => nextMprLayout(l))
+    } else if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+      e.preventDefault()
+      setMaximized((m) => (m ? null : active))
+    }
+  }
+  const layoutMenu = (): MenuEntry[] => [
+    ...MPR_LAYOUTS.map((l): MenuEntry => ({
+      kind: 'item', id: `mpr-layout-${l.id}`, label: l.label, checked: layout === l.id, telerad: l.telerad,
+      onSelect: () => { setMaximized(null); setLayout(l.id) },
+    })),
+    { kind: 'separator' },
+    { kind: 'item', id: 'mpr-next-layout', label: 'Next layout', shortcut: 'F4', onSelect: () => { setMaximized(null); setLayout((l) => nextMprLayout(l)) } },
+    { kind: 'separator' },
+    { kind: 'item', id: 'mpr-maximize', label: 'Maximize viewport', shortcut: 'Enter', checked: Boolean(maximized), onSelect: () => setMaximized((m) => (m ? null : active)) },
+  ]
 
   const applyWlPreset = (center: number, width: number, label: string) => {
     const engine = engineRef.current
@@ -562,16 +639,22 @@ export function MprViewer({
     ? `MIP ${slabMm} mm`
     : (() => { const p = find3DPreset(vrPreset); const o = presetOverlay(p); return `${o.label} · ${p.name} · ${o.window}` })()
 
+  const grid = mprGrid(layout, maximized)
+  const PANES: { pane: MprPane; ref: React.MutableRefObject<HTMLDivElement | null> }[] = [
+    { pane: 'axial', ref: axialRef }, { pane: 'sagittal', ref: sagittalRef }, { pane: 'coronal', ref: coronalRef }, { pane: 'fourth', ref: fourthRef },
+  ]
+
   return (
-    <div className="mpr-root">
+    <div className="mpr-root" tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="mpr-toolbar">
-        <span className="mpr-toolbar-title">MPR</span>
+        <ToolButton icon={IconLayout2x2} label="Layout" iconOpensMenu menu={layoutMenu} menuLabel="Layout" />
         <span className="muted">{imageIds.length} slices</span>
         <label className="viewer-compare-sync">
           <input type="checkbox" checked={linkViews} onChange={(e) => setLinkViews(e.target.checked)} />
           Link views
         </label>
 
+        {show3d && (<>
         <div className="mpr-presets" role="group" aria-label="4th pane mode">
           <button
             type="button"
@@ -614,7 +697,9 @@ export function MprViewer({
           </label>
         )}
 
-        {presets.length > 0 && fourthMode === 'mip' && (
+        </>)}
+
+        {presets.length > 0 && (!show3d || fourthMode === 'mip') && (
           <div className="mpr-presets" role="group" aria-label="W/L presets">
             {presets.map((p) => (
               <button
@@ -633,31 +718,37 @@ export function MprViewer({
         {error && <span className="error">{error}</span>}
       </div>
 
-      <div className="viewer-panes layout-mpr">
-        <section className="viewer-pane mpr-axial">
-          <header className="viewer-pane-label">
-            <span className="viewer-pane-tag" style={{ background: PLANE_COLORS.axial }}>Axial</span>
-          </header>
-          <div className="viewport mpr-canvas" ref={axialRef} onContextMenu={(e) => e.preventDefault()} />
-        </section>
-        <section className="viewer-pane mpr-sagittal">
-          <header className="viewer-pane-label">
-            <span className="viewer-pane-tag" style={{ background: PLANE_COLORS.sagittal }}>Sagittal</span>
-          </header>
-          <div className="viewport mpr-canvas" ref={sagittalRef} onContextMenu={(e) => e.preventDefault()} />
-        </section>
-        <section className="viewer-pane mpr-coronal">
-          <header className="viewer-pane-label">
-            <span className="viewer-pane-tag" style={{ background: PLANE_COLORS.coronal }}>Coronal</span>
-          </header>
-          <div className="viewport mpr-canvas" ref={coronalRef} onContextMenu={(e) => e.preventDefault()} />
-        </section>
-        <section className="viewer-pane mpr-fourth">
-          <header className="viewer-pane-label">
-            <span className="viewer-pane-tag" style={{ background: PLANE_COLORS.fourth }}>{fourthLabel}</span>
-          </header>
-          <div className="viewport mpr-canvas" ref={fourthRef} onContextMenu={(e) => e.preventDefault()} />
-        </section>
+      <div
+        className="viewer-panes layout-mpr-radiant"
+        style={{ gridTemplateAreas: grid.areas, gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${grid.rows}, minmax(0, 1fr))` }}
+      >
+        {PANES.map(({ pane, ref }) => {
+          const h = hud[pane]
+          const label = pane === 'fourth' ? fourthLabel : 'MPR'
+          return (
+            <section
+              key={pane}
+              className={`viewer-pane mpr-pane mpr-${pane}${active === pane ? ' active' : ''}`}
+              style={{ gridArea: paneArea(pane), display: grid.shown.includes(pane) ? undefined : 'none' }}
+              onPointerDownCapture={() => setActive(pane)}
+              onDoubleClick={() => setMaximized((m) => (m ? null : pane))}
+              data-pane={pane}
+            >
+              <div className="viewport mpr-canvas" ref={ref} onContextMenu={(e) => e.preventDefault()} />
+              <span className="mpr-pane-label">{label}</span>
+              <span className="mpr-pane-square" style={{ background: PLANE_COLORS[pane] }} aria-label={`${pane}${active === pane ? ' (active)' : ''}`}>
+                {active === pane && <span className="mpr-pane-dot" />}
+              </span>
+              {h?.wl && <span className="mpr-pane-wl">{mprWindowText(h.wl, defaultWlRef.current[pane] ?? null)}</span>}
+              {h?.letters && (<>
+                <span className="mpr-letter top">{h.letters.top}</span>
+                <span className="mpr-letter bottom">{h.letters.bottom}</span>
+                <span className="mpr-letter left">{h.letters.left}</span>
+                <span className="mpr-letter right">{h.letters.right}</span>
+              </>)}
+            </section>
+          )
+        })}
       </div>
     </div>
   )

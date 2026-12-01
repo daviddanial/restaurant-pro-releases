@@ -1395,7 +1395,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
             key={w.key}
             title={mprWindowTitle(display.hidePatient ? MASK : d.study.patientName ?? '', w.time, series.seriesDescription || `Series ${series.seriesNumber ?? w.seriesIdx + 1}`)}
             index={n}
-            z={60 + w.z}
+            // 51–53 by focus order: below the tags / curve windows (55), menus (60) and dialogs (70).
+            z={50 + 1 + [...mprWindows].sort((a, b) => a.z - b.z).findIndex((x) => x.key === w.key)}
             minimizedSlot={minimized}
             onFocus={() => focusMprWindow(w.key)}
             onClose={() => closeMprWindow(w.key)}

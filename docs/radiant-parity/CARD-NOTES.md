@@ -529,3 +529,31 @@ then the window. Open/close on a normal series: no console errors.
 
 Found (pre-existing, MprViewer unchanged): on the GAP2_5 test series (irregular gaps) Cornerstone cannot build the
 volume geometry; the crosshairs throw on every camera change and the MIP pane stays empty. To fix with part 2.
+
+## Card 6.1 (part 2a) — 3D MPR window panes: layouts, colours, overlay, F4 / Enter / double-click (done, FR-VW-038), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay (3D MPR window):
+- Default 2 Columns [2|1]: sagittal (top-left, active: white dot in its blue square), axial (bottom-left, yellow),
+  coronal (right half, pink). Colours sampled: sagittal #33bbff, axial #ffe30d, coronal #ff3d89; the reference lines
+  use the colour of the plane they show (sagittal pane: yellow axial line, pink coronal line).
+- Each pane: "MPR" top-left, "WL: 90 WW: 190 [D]" bottom-left, orientation letters at the line ends.
+- Clicking a pane moves the white dot there. Enter maximises the active pane, Enter again restores; double-click the same.
+- F4 order: 2 Columns [2|1] → [1|2] (coronal | sagittal over axial) → 3 Columns (sagittal | coronal | axial) →
+  2 Rows [2|1] (sagittal | coronal over a wide axial) → 2 Rows [1|2] (wide axial over sagittal | coronal) → 3 Rows
+  (sagittal / coronal / axial) → back.
+- Lines: hovering shows a dot at the crossing; dragging a line away from the centre rotates it (oblique) — crosshair
+  tool behaviour, part 2b.
+
+Telerad: the same default layout, the six layouts in Layout ▾ (+ Telerad "2 × 2 with 3D", the MIP / VR pane with the
+nine 3D presets, built only while that layout shows), Next layout F4, Maximize viewport Enter, double-click; RadiAnt
+colours on squares and crosshair lines, white dot on the active pane, "MPR" / "WL … [D]" / letters per pane.
+Fix: the page re-rendered MprViewer with a new (equal) image list, which reloaded the volume under the open panes and
+broke the crosshairs ("Cannot read properties of undefined (reading '0')", hundreds per second); it reloads only when
+the series' images change. (It showed with the GAP2_5 series because closing its warning re-rendered the page.)
+
+Browser (P04 Liver_Delay): default layout and overlay as RadiAnt (letters A P R L / S I A P / S I R L, WL 90/190 [D]);
+click axial → dot moves; F4 through the six areas in RadiAnt order and back; Enter → axial alone, Enter → back;
+double-click coronal → alone, again → back; menu as RadiAnt + "2 × 2 with 3D" (Telerad) → MIP 10 mm pane, VR → Angio,
+9 presets; GAP2_5 → warning, close → window, no errors; no console errors in the whole run.
+Part 2b: RadiAnt toolbar (reset, save, print, crosshair ▾, 3D rotate, roll, browse, pan, zoom, window, thickness
+MPR/MIP/MinIP/Avg + F2, measurements, settings, full screen) and the line behaviour (drag rotates, centre moves).
