@@ -3170,3 +3170,5 @@ body.telerad-distraction-free .topbar { display: none; }
 .mpr-letter.right { right: 6px; top: 50%; transform: translateY(-50%); }
 .mpr-root:focus { outline: none; }
 .mpr-toolbar .tb-btn { color: #cbd5e1; }
+.mpr-tb-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: #334155; }
+.mpr-root.mpr-tool-thickness .mpr-pane:not(.mpr-fourth) .viewport { cursor: ns-resize; }

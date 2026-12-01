@@ -24,11 +24,12 @@ import {
   positionAlongNormal,
   sliceNormalFromOrientation,
 } from '../spatialSync'
-import { presetsForModality } from '../wlPresets'
+import { fullDynamicWindow, loadUserPresets, presetForKey, resolvePresets } from '../wlPresets'
 import { DEFAULT_MPR_LAYOUT, MPR_LAYOUTS, PANE_COLORS, mprGrid, mprWindowText, nextMprLayout, paneArea, type MprLayout, type MprPane } from '../mprLayout'
 import { orientationLetters } from '../reformat'
 import { ToolButton } from './ToolButton'
-import { IconLayout2x2 } from '../icons'
+import { IconFullscreen, IconLayout2x2, IconPan, IconReset, IconStackScroll, IconWindowLevel, IconZoom, Icon3DCursor, IconVolume3d } from '../icons'
+import { MPR_THICKNESS, THICK_MENU, dragThickness, mmPerPixel, nextThickMode, setThickMode, thicknessLabel, type ThickMode, type Thickness } from '../mprThickness'
 import type { MenuEntry } from './PopupMenu'
 
 export type MprInstance = {
@@ -156,7 +157,6 @@ export function MprViewer({
   const [error, setError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [volumeReady, setVolumeReady] = useState(false)
-  const [wlLabel, setWlLabel] = useState<string | null>(null)
   const [fourthMode, setFourthMode] = useState<FourthMode>('mip')
   const [slabMm, setSlabMm] = useState(DEFAULT_SLAB_MM)
   const [vrPreset, setVrPreset] = useState<string>(DEFAULT_3D_PRESET)
@@ -173,12 +173,19 @@ export function MprViewer({
   const defaultWlRef = useRef<Partial<Record<MprPane, { center: number; width: number }>>>({})
   const show3d = layout === 'quad3d'
 
+  // RadiAnt MPR toolbar: the left-button tool (B, M, Z, W, H), Axes (F3), Negative (F11), thickness per pane.
+  type LeftTool = 'browse' | 'pan' | 'zoom' | 'window' | 'thickness'
+  const [leftTool, setLeftTool] = useState<LeftTool>('browse')
+  const [invert, setInvert] = useState(false)
+  type PlanePane = 'axial' | 'sagittal' | 'coronal'
+  const [thick, setThick] = useState<Record<PlanePane, Thickness>>({ axial: MPR_THICKNESS, sagittal: MPR_THICKNESS, coronal: MPR_THICKNESS })
+  const isPlane = (p: MprPane): p is PlanePane => p !== 'fourth'
+
   const imageIds = useMemo(
     () => buildVolumeImageIds(studyUid, seriesUid, instances),
     [studyUid, seriesUid, instances],
   )
   const imageKey = imageIds.join('|')
-  const presets = presetsForModality(modality)
   // RadiAnt shows the same nine 3D presets for CT and MR.
   const showVrPresets = fourthMode === 'vr'
 
@@ -277,7 +284,8 @@ export function MprViewer({
           },
           getReferenceLineControllable: () => true,
           getReferenceLineDraggableRotatable: () => true,
-          getReferenceLineSlabThicknessControlsOn: () => false,
+          // RadiAnt: the slab of a MIP / MinIP / Avg pane shows as dashed lines in the other panes.
+          getReferenceLineSlabThicknessControlsOn: () => true,
         })
         for (const id of planeIds) {
           planeTg.addViewport(id, renderingEngineId)
@@ -480,7 +488,6 @@ export function MprViewer({
 
       setLoading(true)
       setError(null)
-      setWlLabel(null)
       setVolumeReady(false)
 
       try {
@@ -532,24 +539,223 @@ export function MprViewer({
     return () => { cancelled = true }
   }, [volumeReady, show3d, fourthMode, slabMm, vrPreset, applyFourthMode])
 
-  // Toggle crosshair linking on the three planes
+  // Mouse buttons as RadiAnt: left = the chosen tool, middle = window, right = zoom, Shift+left = pan,
+  // Ctrl+left = window. The wheel is handled below. Axes (F3) shows / hides the crosshair lines.
   useEffect(() => {
     if (!ready) return
     const tg = ToolGroupManager.getToolGroup(planeToolGroupId)
     if (!tg) return
+    const { Primary, Secondary, Auxiliary } = ToolsEnums.MouseBindings
+    const { Shift, Ctrl } = ToolsEnums.KeyboardBindings
+    const left: Record<LeftTool, string | null> = {
+      browse: StackScrollTool.toolName, pan: PanTool.toolName, zoom: ZoomTool.toolName, window: WindowLevelTool.toolName, thickness: null,
+    }
+    const per = new Map<string, { mouseButton: number; modifierKey?: number }[]>()
+    const add = (name: string, b: { mouseButton: number; modifierKey?: number }) => per.set(name, [...(per.get(name) ?? []), b])
+    const l = left[leftTool]
+    if (l) add(l, { mouseButton: Primary })
+    add(WindowLevelTool.toolName, { mouseButton: Auxiliary })
+    add(WindowLevelTool.toolName, { mouseButton: Primary, modifierKey: Ctrl })
+    add(ZoomTool.toolName, { mouseButton: Secondary })
+    add(PanTool.toolName, { mouseButton: Primary, modifierKey: Shift })
+    for (const name of [WindowLevelTool.toolName, PanTool.toolName, ZoomTool.toolName, StackScrollTool.toolName]) {
+      try { tg.setToolPassive(name, { removeAllBindings: true }) } catch { /* ignore */ }
+    }
+    for (const [name, bindings] of per) tg.setToolActive(name, { bindings: bindings as never })
+    // The lines stay grabbable whatever the left tool is (RadiAnt): passive, not bound to a button.
     if (linkViews) {
-      tg.setToolActive(CrosshairsTool.toolName, {
-        bindings: [{ mouseButton: ToolsEnums.MouseBindings.Primary }],
-      })
-      tg.setToolPassive(WindowLevelTool.toolName)
+      tg.setToolPassive(CrosshairsTool.toolName)
       syncFourthToPlanes()
     } else {
       tg.setToolDisabled(CrosshairsTool.toolName)
-      tg.setToolActive(WindowLevelTool.toolName, {
-        bindings: [{ mouseButton: ToolsEnums.MouseBindings.Primary }],
-      })
     }
-  }, [linkViews, ready, planeToolGroupId, syncFourthToPlanes])
+  }, [linkViews, leftTool, ready, planeToolGroupId, syncFourthToPlanes])
+
+  // Wheel as RadiAnt: down = next slice, Ctrl+wheel zooms.
+  useEffect(() => {
+    if (!volumeReady) return
+    const engine = engineRef.current
+    const entries: [HTMLDivElement | null, string][] = [
+      [axialRef.current, viewportIds.axial], [sagittalRef.current, viewportIds.sagittal], [coronalRef.current, viewportIds.coronal],
+    ]
+    const offs: (() => void)[] = []
+    for (const [el, id] of entries) {
+      if (!el || !engine) continue
+      let acc = 0
+      const onWheel = (e: WheelEvent) => {
+        e.preventDefault()
+        e.stopPropagation()
+        const vp = engine.getViewport(id) as Types.IVolumeViewport | undefined
+        if (!vp) return
+        if (e.ctrlKey || e.metaKey) {
+          const cam = vp.getCamera()
+          if (cam.parallelScale) { vp.setCamera({ parallelScale: cam.parallelScale * (e.deltaY < 0 ? 0.8 : 1.25) }); vp.render() }
+          return
+        }
+        acc += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY
+        if (Math.abs(acc) < 40) return
+        const dir = acc > 0 ? 1 : -1
+        acc = 0
+        try { utilities.scroll(vp as never, { delta: dir }) } catch { /* ignore */ }
+      }
+      el.addEventListener('wheel', onWheel, { passive: false, capture: true })
+      offs.push(() => el.removeEventListener('wheel', onWheel, { capture: true } as never))
+    }
+    return () => { for (const off of offs) off() }
+  }, [volumeReady, viewportIds])
+
+  // Thickness per pane (RadiAnt: MPR / MIP / MinIP / Avg with the slab in mm).
+  useEffect(() => {
+    if (!volumeReady) return
+    const engine = engineRef.current
+    if (!engine) return
+    const blend: Record<ThickMode, Enums.BlendModes> = {
+      mpr: Enums.BlendModes.COMPOSITE,
+      mip: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND,
+      minip: Enums.BlendModes.MINIMUM_INTENSITY_BLEND,
+      avg: Enums.BlendModes.AVERAGE_INTENSITY_BLEND,
+    }
+    for (const pane of ['axial', 'sagittal', 'coronal'] as PlanePane[]) {
+      const vp = engine.getViewport(viewportIds[pane]) as Types.IVolumeViewport & {
+        setBlendMode?: (m: Enums.BlendModes, uids?: string[], immediate?: boolean) => void
+        setSlabThickness?: (t: number, uids?: string[]) => void
+        resetSlabThickness?: () => void
+      } | undefined
+      if (!vp) continue
+      const t = thick[pane]
+      try {
+        vp.setBlendMode?.(blend[t.mode])
+        if (t.mode === 'mpr') vp.resetSlabThickness?.()
+        else vp.setSlabThickness?.(t.mm)
+        vp.render()
+      } catch { /* ignore */ }
+    }
+  }, [volumeReady, thick, viewportIds])
+
+  // Window: RadiAnt changes all three panes together (and Negative).
+  useEffect(() => {
+    if (!volumeReady) return
+    const engine = engineRef.current
+    if (!engine) return
+    let syncing = false
+    const els: [HTMLDivElement | null, string][] = [
+      [axialRef.current, viewportIds.axial], [sagittalRef.current, viewportIds.sagittal], [coronalRef.current, viewportIds.coronal],
+    ]
+    const offs: (() => void)[] = []
+    for (const [el, id] of els) {
+      if (!el) continue
+      const on = () => {
+        if (syncing) return
+        const src = engine.getViewport(id) as Types.IVolumeViewport | undefined
+        const voi = (src?.getProperties() as { voiRange?: { lower: number; upper: number } } | undefined)?.voiRange
+        if (!voi) return
+        syncing = true
+        try {
+          for (const [, other] of els) {
+            if (other === id) continue
+            const vp = engine.getViewport(other) as Types.IVolumeViewport | undefined
+            const cur = (vp?.getProperties() as { voiRange?: { lower: number; upper: number } } | undefined)?.voiRange
+            if (!vp || (cur && cur.lower === voi.lower && cur.upper === voi.upper)) continue
+            vp.setProperties({ voiRange: voi })
+            vp.render()
+          }
+        } finally { syncing = false }
+      }
+      el.addEventListener(Enums.Events.VOI_MODIFIED, on)
+      offs.push(() => el.removeEventListener(Enums.Events.VOI_MODIFIED, on))
+    }
+    return () => { for (const off of offs) off() }
+  }, [volumeReady, viewportIds])
+
+  useEffect(() => {
+    if (!volumeReady) return
+    const engine = engineRef.current
+    for (const id of planeIds) {
+      const vp = engine?.getViewport(id) as Types.IVolumeViewport | undefined
+      if (!vp) continue
+      try { vp.setProperties({ invert }); vp.render() } catch { /* ignore */ }
+    }
+  }, [volumeReady, invert, planeIds])
+
+  /** Window for all three panes (presets, Default, Full dynamic). */
+  const setWindowAll = useCallback((center: number, width: number) => {
+    const engine = engineRef.current
+    if (!engine || !(width > 0)) return
+    const voiRange = utilities.windowLevel.toLowHighRange(width, center)
+    for (const id of planeIds) {
+      const vp = engine.getViewport(id) as Types.IVolumeViewport | undefined
+      if (!vp) continue
+      vp.setProperties({ voiRange })
+      vp.render()
+    }
+  }, [planeIds])
+
+  const defaultWindow = useCallback(() => {
+    const d = defaultWlRef.current.axial ?? defaultWlRef.current.sagittal
+    if (d) setWindowAll(d.center, d.width)
+  }, [setWindowAll])
+
+  const fullDynamic = useCallback(() => {
+    const vol = cache.getVolume(volumeId) as unknown as {
+      voxelManager?: { getRange?: () => [number, number] }
+      imageData?: { getPointData: () => { getScalars: () => { getRange: () => [number, number] } } }
+    } | undefined
+    let range: [number, number] | null = null
+    try { range = vol?.voxelManager?.getRange?.() ?? vol?.imageData?.getPointData().getScalars().getRange() ?? null } catch { range = null }
+    if (!range) return
+    const w = fullDynamicWindow(range[0], range[1])
+    setWindowAll(w.center, w.width)
+  }, [volumeId, setWindowAll])
+
+  /** Reset scene (Ctrl+R): centre, zoom, pan, default window, Negative off, every pane back to MPR. */
+  const resetScene = useCallback(() => {
+    const engine = engineRef.current
+    if (!engine) return
+    for (const id of planeIds) {
+      const vp = engine.getViewport(id) as Types.IVolumeViewport | undefined
+      try { vp?.resetCamera(); vp?.render() } catch { /* ignore */ }
+    }
+    setThick({ axial: MPR_THICKNESS, sagittal: MPR_THICKNESS, coronal: MPR_THICKNESS })
+    setInvert(false)
+    defaultWindow()
+    syncFourthToPlanes()
+  }, [planeIds, defaultWindow, syncFourthToPlanes])
+
+  /** Zoom ▾ Fill viewport (Ctrl+0): the active pane fits again, same slice. */
+  const fillViewport = useCallback(() => {
+    if (!isPlane(active)) return
+    const vp = engineRef.current?.getViewport(viewportIds[active]) as (Types.IVolumeViewport & { setZoom?: (z: number) => void; setPan?: (p: [number, number]) => void }) | undefined
+    try { vp?.setZoom?.(1); vp?.setPan?.([0, 0]); vp?.render() } catch { /* ignore */ }
+  }, [active, viewportIds])
+
+  const changeThick = useCallback((pane: MprPane, f: (t: Thickness) => Thickness) => {
+    if (!isPlane(pane)) return
+    setThick((all) => ({ ...all, [pane]: f(all[pane]) }))
+  }, [])
+
+  /** Thickness tool (H): drag up thicker, down thinner, a tenth of the pixel per screen pixel (RadiAnt). */
+  const thickDrag = useRef<{ pane: PlanePane; y: number; start: Thickness; perPx: number } | null>(null)
+  const startThicknessDrag = (pane: MprPane, e: React.PointerEvent) => {
+    if (leftTool !== 'thickness' || e.button !== 0 || e.shiftKey || e.ctrlKey || e.altKey || !isPlane(pane)) return
+    const vol = cache.getVolume(volumeId) as unknown as { spacing?: number[] } | undefined
+    const pixel = vol?.spacing ? Math.min(vol.spacing[0], vol.spacing[1]) : 1
+    thickDrag.current = { pane, y: e.clientY, start: thick[pane], perPx: mmPerPixel(pixel) }
+    const move = (ev: PointerEvent) => {
+      const d = thickDrag.current
+      if (!d) return
+      const next = dragThickness(d.start, ev.clientY - d.y, d.perPx)
+      setThick((all) => ({ ...all, [d.pane]: next }))
+    }
+    const up = () => { thickDrag.current = null; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  const toggleFullScreen = () => {
+    const el = document.fullscreenElement ? null : (document.querySelector(`[data-mpr="${reactId}"]`)?.closest('.mpr-window') as HTMLElement | null)
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    else void el?.requestFullscreen?.().catch(() => {})
+  }
 
   // Overlay per pane (RadiAnt): window bottom-left ("[D]" while it is the image's own), orientation letters.
   useEffect(() => {
@@ -591,11 +797,30 @@ export function MprViewer({
     }
   }, [volumeReady, viewportIds])
 
-  // F4 next layout, Enter maximise / restore the active pane (keys of this window).
+  // Keys of this window (RadiAnt MPR): F4 next layout, Enter maximise, F2 next thickness mode, F3 axes,
+  // Ctrl+R reset scene, B M Z W H tools, 0 default window, 1 full dynamic, 2–9 presets, F11 negative, Ctrl+0 fill.
   const onKeyDown = (e: React.KeyboardEvent) => {
     const t = e.target as HTMLElement
-    if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON') return
-    if (e.key === 'F4' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+    if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return
+    const plain = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
+    const tools: Record<string, LeftTool> = { KeyB: 'browse', KeyM: 'pan', KeyZ: 'zoom', KeyW: 'window', KeyH: 'thickness' }
+    if (plain && tools[e.code]) { e.preventDefault(); setLeftTool(tools[e.code]); return }
+    if (plain && e.key === 'F2') { e.preventDefault(); changeThick(active, nextThickMode); return }
+    if (plain && e.key === 'F3') { e.preventDefault(); setLinkViews((v) => !v); return }
+    if (plain && e.key === 'F11') { e.preventDefault(); setInvert((v) => !v); return }
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && e.code === 'KeyR') { e.preventDefault(); resetScene(); return }
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'Digit0' || e.code === 'Numpad0')) { e.preventDefault(); fillViewport(); return }
+    const digit = /^(Digit|Numpad)(\d)$/.exec(e.code)
+    if (plain && digit) {
+      e.preventDefault()
+      const n = Number(digit[2])
+      if (n === 0) defaultWindow()
+      else if (n === 1) fullDynamic()
+      else { const p = presetForKey(windowPresets, n); if (p) setWindowAll(p.center, p.width) }
+      return
+    }
+    if (t.tagName === 'BUTTON') return
+    if (e.key === 'F4' && plain) {
       e.preventDefault()
       setMaximized(null)
       setLayout((l) => nextMprLayout(l))
@@ -615,25 +840,38 @@ export function MprViewer({
     { kind: 'item', id: 'mpr-maximize', label: 'Maximize viewport', shortcut: 'Enter', checked: Boolean(maximized), onSelect: () => setMaximized((m) => (m ? null : active)) },
   ]
 
-  const applyWlPreset = (center: number, width: number, label: string) => {
-    const engine = engineRef.current
-    if (!engine || !(width > 0)) return
-    const voiRange = utilities.windowLevel.toLowHighRange(width, center)
-    for (const id of planeIds) {
-      const vp = engine.getViewport(id) as Types.IVolumeViewport | undefined
-      if (!vp) continue
-      vp.setProperties({ voiRange })
-      vp.render()
-    }
-    if (fourthMode === 'mip') {
-      const fourth = engine.getViewport(viewportIds.fourth) as Types.IVolumeViewport | undefined
-      if (fourth) {
-        fourth.setProperties({ voiRange })
-        fourth.render()
-      }
-    }
-    setWlLabel(label)
+  const windowPresets = useMemo(() => resolvePresets(modality, loadUserPresets()), [modality])
+  const windowMenu = (): MenuEntry[] => [
+    { kind: 'item', id: 'mpr-wl-default', label: 'Default window', shortcut: '0', onSelect: defaultWindow },
+    { kind: 'item', id: 'mpr-wl-full', label: 'Full dynamic', shortcut: '1', onSelect: fullDynamic },
+    ...windowPresets.map((p): MenuEntry => ({
+      kind: 'item', id: `mpr-wl-${p.id}`, label: p.name, shortcut: p.key != null ? String(p.key) : undefined, onSelect: () => setWindowAll(p.center, p.width),
+    })),
+    { kind: 'separator' },
+    { kind: 'item', id: 'mpr-wl-negative', label: 'Negative', shortcut: 'F11', checked: invert, onSelect: () => setInvert((v) => !v) },
+  ]
+  const thickMenu = (): MenuEntry[] => {
+    const cur = isPlane(active) ? thick[active].mode : null
+    return [
+      ...THICK_MENU.map((m): MenuEntry => ({
+        kind: 'item', id: `mpr-thick-${m.mode}`, label: m.label, checked: cur === m.mode, disabled: !cur,
+        onSelect: () => changeThick(active, (t) => setThickMode(t, m.mode)),
+      })),
+      { kind: 'separator' },
+      { kind: 'item', id: 'mpr-thick-next', label: 'Next mode', shortcut: 'F2', disabled: !cur, onSelect: () => changeThick(active, nextThickMode) },
+    ]
   }
+  const toolBtn = (tool: LeftTool, icon: typeof IconPan, label: string, key: string, menu?: () => MenuEntry[]) => (
+    <ToolButton
+      icon={icon}
+      label={label}
+      shortcut={key}
+      pressed={leftTool === tool}
+      onClick={() => setLeftTool(tool)}
+      menu={menu}
+      menuLabel={label}
+    />
+  )
 
   const fourthLabel = fourthMode === 'mip'
     ? `MIP ${slabMm} mm`
@@ -645,14 +883,29 @@ export function MprViewer({
   ]
 
   return (
-    <div className="mpr-root" tabIndex={-1} onKeyDown={onKeyDown}>
+    <div className={`mpr-root mpr-tool-${leftTool}`} tabIndex={-1} onKeyDown={onKeyDown} data-mpr={reactId}>
       <div className="mpr-toolbar">
+        {/* RadiAnt MPR toolbar order: reset │ layout, axes │ browse, pan, zoom, window, thickness │ … full screen. */}
+        <ToolButton icon={IconReset} label="Reset scene" shortcut="Ctrl+R" onClick={resetScene} />
+        <span className="mpr-tb-sep" />
         <ToolButton icon={IconLayout2x2} label="Layout" iconOpensMenu menu={layoutMenu} menuLabel="Layout" />
+        <ToolButton
+          icon={Icon3DCursor}
+          label="Axes"
+          shortcut="F3"
+          pressed={linkViews}
+          onClick={() => setLinkViews((v) => !v)}
+          menu={() => [{ kind: 'item', id: 'mpr-axes', label: 'Axes', shortcut: 'F3', checked: linkViews, onSelect: () => setLinkViews((v) => !v) }]}
+          menuLabel="Axes"
+        />
+        <span className="mpr-tb-sep" />
+        {toolBtn('browse', IconStackScroll, 'Browse', 'B')}
+        {toolBtn('pan', IconPan, 'Pan', 'M')}
+        {toolBtn('zoom', IconZoom, 'Zoom', 'Z', () => [{ kind: 'item', id: 'mpr-fill', label: 'Fill viewport', shortcut: 'Ctrl+0', onSelect: fillViewport }])}
+        {toolBtn('window', IconWindowLevel, 'Adjust window', 'W', windowMenu)}
+        {toolBtn('thickness', IconVolume3d, 'Thickness', 'H', thickMenu)}
+        <span className="mpr-tb-sep" />
         <span className="muted">{imageIds.length} slices</span>
-        <label className="viewer-compare-sync">
-          <input type="checkbox" checked={linkViews} onChange={(e) => setLinkViews(e.target.checked)} />
-          Link views
-        </label>
 
         {show3d && (<>
         <div className="mpr-presets" role="group" aria-label="4th pane mode">
@@ -699,23 +952,10 @@ export function MprViewer({
 
         </>)}
 
-        {presets.length > 0 && (!show3d || fourthMode === 'mip') && (
-          <div className="mpr-presets" role="group" aria-label="W/L presets">
-            {presets.map((p) => (
-              <button
-                key={p.label}
-                type="button"
-                className={wlLabel === p.label ? 'on' : undefined}
-                onClick={() => applyWlPreset(p.center, p.width, p.label)}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        )}
-
         {loading && <span className="muted">Loading volume…</span>}
         {error && <span className="error">{error}</span>}
+        <span className="tb-spacer" />
+        <ToolButton icon={IconFullscreen} label="Full screen mode" onClick={toggleFullScreen} />
       </div>
 
       <div
@@ -724,13 +964,13 @@ export function MprViewer({
       >
         {PANES.map(({ pane, ref }) => {
           const h = hud[pane]
-          const label = pane === 'fourth' ? fourthLabel : 'MPR'
+          const label = isPlane(pane) ? thicknessLabel(thick[pane]) : fourthLabel
           return (
             <section
               key={pane}
               className={`viewer-pane mpr-pane mpr-${pane}${active === pane ? ' active' : ''}`}
               style={{ gridArea: paneArea(pane), display: grid.shown.includes(pane) ? undefined : 'none' }}
-              onPointerDownCapture={() => setActive(pane)}
+              onPointerDownCapture={(e) => { setActive(pane); startThicknessDrag(pane, e) }}
               onDoubleClick={() => setMaximized((m) => (m ? null : pane))}
               data-pane={pane}
             >

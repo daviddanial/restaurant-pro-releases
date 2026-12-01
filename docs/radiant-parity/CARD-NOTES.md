@@ -557,3 +557,37 @@ double-click coronal → alone, again → back; menu as RadiAnt + "2 × 2 with 3
 9 presets; GAP2_5 → warning, close → window, no errors; no console errors in the whole run.
 Part 2b: RadiAnt toolbar (reset, save, print, crosshair ▾, 3D rotate, roll, browse, pan, zoom, window, thickness
 MPR/MIP/MinIP/Avg + F2, measurements, settings, full screen) and the line behaviour (drag rotates, centre moves).
+
+## Card 6.1 (part 2b) — 3D MPR toolbar: reset, axes, browse / pan / zoom / window, thickness MPR·MIP·MinIP·Avg (done, FR-VW-039), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay (3D MPR window):
+- Toolbar and tooltips: Reset scene (Ctrl+R), Save ▾ (Save image Ctrl+E · Save all images Shift+E │ Copy to clipboard
+  Ctrl+C · Copy all to clipboard Shift+C), Print ▾ (Print Ctrl+P · Print all Ctrl+Shift+P) │ Layout ▾, crosshair ▾ (Axes
+  F3 · Auto centering ▸ · Center all Ctrl+F3 │ Synchronize with ▸) │ 3D rotate (R), Roll (T), Browse (B), Pan (M), Zoom (Z ▾
+  Fill viewport Ctrl+0), Adjust window (W ▾ Default 0 · 1 · CT Abdomen 2 … Stroke 8 │ Negative F11 │ Custom window
+  Ctrl+F11 │ Synchronize window settings), Thickness (H ▾ MPR · MIP · MinIP · Avg │ Next mode F2) │ Measurements and tools ▾
+  (Length · Ellipse E · Rectangle U · Closed polygon G · Open polygon O · Angle A · Arrow Y) │ Settings (✓ CPU │
+  Progressive rendering ▸) … Full screen mode. Mouse glyphs as the main toolbar.
+- F2 on the active pane: MPR → MIP 10.0mm → MinIP 10.0mm → Avg 10.0mm → MPR; other panes keep "MPR"; the slab shows as
+  dashed lines (in the plane's colour) in the other panes; window unchanged (MinIP stays 90 / 190 [D] — the card's
+  "CT Lungs once" is not RadiAnt).
+- Thickness (H) drag: +60 px 10.0 → 12.7 mm, −200 px → 3.6 mm (a tenth of the 0.457 mm pixel per screen pixel), down to
+  nothing → "MPR", up 100 px from there → "MinIP 4.6mm" (the last projection).
+- A window drag changes all three panes (WW 190 → 240 for 100 px). F3 hides / shows the lines. Ctrl+R → MPR, 90 / 190.
+
+Telerad: the toolbar in RadiAnt's order with Reset scene, Layout ▾, Axes (F3; replaces "Link views"), Browse, Pan, Zoom
+(▾ Fill viewport Ctrl+0), Adjust window (▾ Default 0, Full dynamic 1, the CT presets 2–8, Negative F11; the preset chips
+are gone), Thickness (▾ + F2 + H drag, rules in mprThickness.ts) and Full screen mode; keys B M Z W H, 0–9, F11, F2, F3,
+Ctrl+R (does not reload the browser), Ctrl+0 while the window has the focus. Left button = the chosen tool, middle =
+window, right = zoom, Shift+left = pan, Ctrl+left = window; the crosshair lines stay grabbable with any tool; wheel down =
+next slice, Ctrl+wheel zooms; window changes reach all three panes.
+
+Browser (P04 Liver_Delay): F2 labels exactly RadiAnt's, other panes "MPR", window unchanged; dashed slab lines in the
+axial and coronal panes; H drag MIP 10.0 → 12.7 → 3.6 → MPR → 4.6 as RadiAnt; middle drag → all three panes; 7 → CT
+Lungs −400 / 1500 on all panes, 0 → 90 / 190 [D]; Window ▾ as RadiAnt (Default 0, Full dynamic 1, CT Abdomen 2 … Stroke
+8, Negative F11); F3 off / on; Ctrl+R → all MPR, 90 / 190 [D]; real Ctrl+R in Chrome: no page reload, scene reset;
+wheel down on axial moves the axial line down in the sagittal pane; no console errors.
+
+Not yet (part 2c): 3D rotate / Roll / dragging a line rotates it (oblique), Save ▾, Print ▾, Measurements ▾, Settings,
+Auto centering, Center all, Synchronize with, Custom window, Synchronize window settings. Telerad's window drag is faster
+than RadiAnt's (Cornerstone's default sensitivity).
