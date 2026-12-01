@@ -756,3 +756,97 @@ at the end 202 / 179, 2 mm behind 463 / 431); the 3D length is longer than the f
 are at different depths (6.06 vs 4.51 cm, depth difference 4.1 cm); wheel zoom → line 191 → 239 px, value kept; window
 → kept; 3D rotate, view 3, Roll −29° → removed; Delete → removed; MIP B/W → the end on the brightest voxel of the ray
 (858 = the ray maximum); Save image shows the line and value.
+
+## Card "3D settings: rendering device and progressive rendering" (done, FR-VW-042), 2026-12-01
+
+RadiAnt 2026.1 (3D VR window widened to 900 px — at 640 px its gear is cut off the toolbar): Settings ▾ (gear) =
+✓ CPU │ Progressive rendering ▸ ✓ Favor performance · Balanced · Favor resolution. Favor performance was ticked here
+(the card says Favor resolution in its test and Balanced as expected default; RadiAnt keeps the choice in its own
+settings, so an earlier test may have changed it).
+
+Telerad (`vrSettings.ts`, `VrViewer`): Settings ▾ = ✓ GPU (WebGL) (Telerad has no CPU renderer) │ Progressive rendering
+▸ the same three, Favor performance by default, kept in this browser. vtk.js's own low-resolution mode only runs with
+an animating interactor, which Cornerstone's offscreen rendering does not use, so Telerad coarsens the ray step while
+the mouse drags or wheels (Favor performance ×2.5, Balanced ×1.6, Favor resolution ×1) and draws the full image
+0.3 s after it stops. ×4 was tried and dropped: grainy, the liver turned see-through. The VR toolbar buttons are a
+little narrower so the row (now with the gear) still fits 640 px.
+
+Browser (P04 Liver_Delay): menu as above; drag → step 0.486 → 1.214 mm (×2.5), back to 0.486 0.3 s after release;
+Balanced ×1.6, Favor resolution unchanged; wheel the same; continuous rotation ≈ 15–19 frames/s full, ≈ 20 at ×2, ≈ 26 at
+×4; the choice is ticked again after reloading the page; the toolbar fits 640 px with Full screen visible; no console
+errors.
+
+## Card 7.1 (step 1 of 3) — One rendering engine for the reading layout, 2026-12-01
+
+Architecture card (allowed 2026-12-01). Before: every panel (`DicomViewport`) and every in-panel reformat
+(`ReformatViewport`) built its own Cornerstone RenderingEngine, i.e. its own WebGL context; browsers keep ≈ 16 per page
+and kill the oldest (black / frozen panel), so Telerad stopped at 6 panels and a 5 × 5 layout was impossible.
+
+Decision: one shared engine for the reading layout (`cornerstone/sharedEngine.ts`, Cornerstone's default context-pool
+engine with `webGlContextCount: 1`). Each panel only enables / disables its own viewport and keeps its own tool group;
+empty panels add nothing; resizes of all panels are combined into one per frame (cameras kept) and each panel then
+refreshes its Zoom %; the engine is released 1 s after the last panel leaves (a layout change keeps it). 3D MPR / VR
+windows keep their own engines (≤ 3). Rejected: Cornerstone's tiled engine (one huge hidden canvas: heavy on the GPU
+at 25 panels) and CPU rendering for small panels (slow on CT, no reformat).
+
+Browser (P04, same steps before → after):
+| | before | after |
+|---|---|---|
+| 2 × 2 (F4, 4 series) to all four images | 265–315 ms | 186–211 ms |
+| 6 panels (F4, 8 series) | 552 ms | 198 ms |
+| new WebGL contexts for 6 panels | 9 | 0 |
+| contexts killed by the browser (6 panels + MPR opened / closed twice) | 0 | 0 |
+
+Unchanged (checked): Zoom % after 1×2 → 2×2 (135 / 130 → 66 / 63 %, as before — found and fixed on the way: the label
+stayed stale after the combined resize); maximise / restore keeps zoom (113 % → 113 %); wheel scrolls only its panel;
+F5 sync scrolls all; in-panel coronal reformat (now in the same engine); cross reference lines (same panels as before —
+none on a panel whose slice the reformatted series does not reach); 3D MPR opened / closed twice; worklist and back
+(engine released, rebuilt). Next: step 2 — 5 × 5 grid picker and layouts up to 25 panels; step 3 — F4 / Split series
+above 6 panels.
+
+## Card 7.1 (step 2 of 3) — Split screen picker up to 5 × 5, 2026-12-01
+
+RadiAnt 2026.1 (P04):
+- The Split screen icon opens a 5 × 5 grid of grey squares under it; the squares from the top-left to the pointer light
+  up (3rd column, 2nd row → 6); a click gives that many columns × rows. **No caption** (the card's "3 × 2" caption is
+  not RadiAnt). Esc closes it with no change. ▾ opens the menu, which has **no layout entries**.
+- 1 × 1 with Liver_Delay at Im 39 → 3 × 2: Delay stays top-left at Im 39; the other five are black and empty (header
+  with ☐ / × only, no hint text).
+- Series keep their **reading order**, not their grid place: 3 × 1 NC, Art, Delay → 2 × 3 gives NC, Art / Delay, empty
+  / empty, empty. Fewer panels drop the last ones: 2 × 2 NC, Art, Vein, Topogram → 2 × 1 keeps NC, Art.
+- After a pick the **last panel is active**: with the left panel active, 3 × 1 → a rail click fills the 3rd panel.
+- With the empty panel active the image tools on the toolbar are greyed.
+
+Telerad (`viewportLayout.ts` `pickGrid` / `gridLayout`, `GridPicker`): the same picker (also arrow keys + Enter),
+any grid up to 5 × 5 (`g<cols>x<rows>`; the named layouts keep their names), empty panels (black, ☐ / ×, filled by a
+rail click or drop), reading order kept, last panel active, the menu without the 1×1 / 1×2 / 2×2 entries, the Split
+screen icon always the 2 × 2 icon (as RadiAnt). While the active panel is empty (also after Close all panels) the image
+tools stay on the toolbar greyed (an inert copy of the last ones shown). Not built: the card's hint "Click a series on
+the left" (not RadiAnt). Ctrl+click, F4 and Ctrl+F5 still stop at 6 panels (step 3).
+
+Browser (P04): picker 25 squares, 3 × 2 hover → 6 lit; 1 × 1 Delay Im 39 → 3 × 2: Delay top-left at 39 / 239, five
+empty black panels, last active, rail NC → last panel; **5 × 5 with all 25 panels filled** (8 series repeated): all 25
+drawn, every multi-image panel scrolls with the wheel (21; 4 are the one-image Topogram), 3D MPR opened / closed twice
+→ all 25 still drawn, **0 WebGL contexts killed** (no new contexts at all); Esc → no change; 5 × 5 → 2 × 1 keeps the
+first two; → 2 × 2 adds two empty, last active; Shift+F4 then picker 2 × 2 → four empty panels; greyed tools while
+the active panel is empty, live again after a rail click.
+
+## Card 7.1 (step 3 of 3) — More than 6 panels from F4, Split series and Ctrl+click, 2026-12-01
+
+RadiAnt 2026.1, on two synthetic CT studies made for this (scratchpad `make_many.py`: 12 plain series + "8 PHASES" +
+"12 PHASES"; `make_25.py`: 25 plain series of 3 images; both uploaded to the local Telerad):
+- Open multiple series (F4) with the first n series (n = 7–17, 20, 21, 25), Split series and Ctrl+click all use one
+  rule: **1 row up to 3 panels, 2 rows up to 9, 3 rows up to 20, 4 rows above; ⌈n / rows⌉ panels per row and the rest
+  in the last row, whose panels are wider.** 7 → 4 + 3, 8 → 4 + 4, 9 → 5 + 4, 10 → 4 + 4 + 2, 11 → 4 + 4 + 3,
+  12 → 4 + 4 + 4, 13 → 5 + 5 + 3, 14 → 5 + 5 + 4, 15 → 5 + 5 + 5, 16 → 6 + 6 + 4, 17 → 6 + 6 + 5, 20 → 7 + 7 + 6,
+  21 → 6 + 6 + 6 + 3, 25 → 7 + 7 + 7 + 4 (up to 7 per row — wider than the 5 × 5 picker). No six-panel limit.
+  (Not seen, inferred from the rule: 18, 19, 22–24.) My earlier guess "7 → 3 × 3" was wrong.
+- Split series on 12 PHASES (1 × 1) → 12 panels 4 + 4 + 4, each at Im 10/10. Ctrl+click from those 12 → 13 =
+  5 + 5 + 3, 14 = 5 + 5 + 4.
+
+Telerad (`viewportLayout.ts` `rowCountsFor`, `layoutForCount`, row layouts `r<per row>-…` with wider panels in a
+shorter row via grid spans): F4, Split series and Ctrl+click use the rule above, up to 25 panels (no six-panel cap; the F4
+dialog's "Telerad opens up to …" note now only shows above 25).
+
+Browser (synthetic studies): F4 7 → 4 + 3, 10 → 4 + 4 + 2, 16 → 6 + 6 + 4, 25 → 7 + 7 + 7 + 4, all panels drawn;
+Split series 12 PHASES → 4 + 4 + 4, parts at 10 / 10, last active; Ctrl+click → 5 + 5 + 3, 5 + 5 + 4; no console errors.

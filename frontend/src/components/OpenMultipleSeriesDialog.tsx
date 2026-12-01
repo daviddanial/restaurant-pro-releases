@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MASK } from '../annotationsDisplay'
-import { MAX_PANELS } from '../viewportLayout'
+import { AUTO_PANELS } from '../viewportLayout'
 import { filterRows, rowKey, selectRow, type OpenSeriesRow, type Selection } from '../openMultipleSeries'
 import { useDialogKeys } from './MessageDialog'
 
@@ -64,8 +64,8 @@ export function OpenMultipleSeriesDialog({ rows, hidePatient, onOk, onCancel }: 
               </tbody>
             </table>
           </div>
-          {chosen.length > MAX_PANELS && (
-            <p className="open-series-note" role="status">Telerad opens up to {MAX_PANELS} panels: the first {MAX_PANELS} selected series open.</p>
+          {chosen.length > AUTO_PANELS && (
+            <p className="open-series-note" role="status">Telerad opens up to {AUTO_PANELS} panels: the first {AUTO_PANELS} selected series open.</p>
           )}
         </div>
         <div className="tic-dialog-buttons open-series-buttons">

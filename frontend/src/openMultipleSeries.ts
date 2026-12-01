@@ -10,7 +10,7 @@
  *    is replaced. OK with nothing selected, Cancel and Esc change nothing.
  */
 
-import { MAX_PANELS, layoutForCount, type LayoutMode, type ViewportSlot } from './viewportLayout'
+import { AUTO_PANELS, layoutForCount, type LayoutMode, type ViewportSlot } from './viewportLayout'
 
 export type OpenSeriesRow = {
   /** A prior's id; absent = the current study. */
@@ -54,13 +54,13 @@ export function selectRow(sel: Selection, visible: string[], key: string, mods: 
 
 /**
  * Panels for the chosen series (list order). A series already open in a panel keeps its image there
- * (RadiAnt reopened Liver_Art at image 51). Telerad opens at most MAX_PANELS (6); RadiAnt goes further.
+ * (RadiAnt reopened Liver_Art at image 51). Telerad opens at most AUTO_PANELS (6); RadiAnt goes further.
  */
 export function slotsForSeries(
   chosen: { studyId?: string; seriesIdx: number }[],
   existing: ViewportSlot[],
 ): { slots: ViewportSlot[]; activeId: string; layout: LayoutMode } | null {
-  const take = chosen.slice(0, MAX_PANELS)
+  const take = chosen.slice(0, AUTO_PANELS)
   if (!take.length) return null
   const slots = take.map((c, i): ViewportSlot => {
     const open = existing.find((s) => !s.part && (s.studyId ?? '') === (c.studyId ?? '') && s.seriesIdx === c.seriesIdx)

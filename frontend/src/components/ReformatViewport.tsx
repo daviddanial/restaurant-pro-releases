@@ -19,6 +19,7 @@ import {
   ZoomTool,
 } from '@cornerstonejs/tools'
 import { ensureCornerstoneInit } from '../cornerstone/initCornerstone'
+import { SHARED_ENGINE_ID, acquireSharedEngine, releaseSharedEngine, resizeSharedEngine } from '../cornerstone/sharedEngine'
 import { buildVolumeImageIds, type MprInstance } from './MprViewer'
 import { ToolButton } from './ToolButton'
 import { IconPan, IconStackScroll, IconWindowLevel, IconZoom } from '../icons'
@@ -67,7 +68,8 @@ export function ReformatViewport({ studyUid, seriesUid, instances, plane, active
   onPlane?: (plane: ImagePlane | null) => void
 }) {
   const reactId = useId().replace(/:/g, '')
-  const engineId = `telerad-reformat-re-${reactId}`
+  /** The reading layout's shared engine (card 7.1). */
+  const engineId = SHARED_ENGINE_ID
   const viewportId = `telerad-reformat-vp-${reactId}`
   const toolGroupId = `telerad-reformat-tg-${reactId}`
   const volumeId = `cornerstoneStreamingImageVolume:reformat-${reactId}`
@@ -144,7 +146,7 @@ export function ReformatViewport({ studyUid, seriesUid, instances, plane, active
       try {
         await ensureCornerstoneInit()
         if (cancelled || !el) return
-        const engine = new RenderingEngine(engineId)
+        const engine = acquireSharedEngine(viewportId)
         engineRef.current = engine
         engine.enableElement({
           viewportId,
@@ -163,7 +165,7 @@ export function ReformatViewport({ studyUid, seriesUid, instances, plane, active
         el.addEventListener(Enums.Events.VOI_MODIFIED, onChange)
         el.addEventListener(Enums.Events.IMAGE_RENDERED, onChange)
         resizeObs = new ResizeObserver(() => {
-          if (el.clientWidth && el.clientHeight) engine.resize(true, true)
+          if (el.clientWidth && el.clientHeight) resizeSharedEngine()
         })
         resizeObs.observe(el)
         if (!cancelled) setReady(true)
@@ -178,11 +180,11 @@ export function ReformatViewport({ studyUid, seriesUid, instances, plane, active
       el?.removeEventListener(Enums.Events.VOI_MODIFIED, onChange)
       el?.removeEventListener(Enums.Events.IMAGE_RENDERED, onChange)
       try { ToolGroupManager.destroyToolGroup(toolGroupId) } catch { /* ignore */ }
-      try { engineRef.current?.destroy() } catch { /* ignore */ }
+      releaseSharedEngine(viewportId)
       engineRef.current = null
       try { cache.removeVolumeLoadObject(volumeId) } catch { /* ignore */ }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one engine per pane; plane changes remount (key)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one viewport per pane; plane changes remount (key)
   }, [])
 
   // Volume: the panel opens on the middle slice (Cornerstone's reset camera = centre of the volume, as RadiAnt).

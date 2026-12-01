@@ -1,5 +1,5 @@
 import { OrderFlags } from '../components/OrderFlags'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { seriesStepTarget, type SeriesStep } from '../viewerShortcuts'
@@ -43,8 +43,6 @@ import {
   IconAnnotations,
   IconFullscreen,
   IconHelp,
-  IconLayout1x1,
-  IconLayout1x2,
   IconLayout2x2,
   IconMpr,
   IconVolume3d,
@@ -68,6 +66,7 @@ import { MprWindow } from '../components/MprWindow'
 import { VrViewer } from '../components/VrViewer'
 import { MAX_MPR_WINDOWS, VR_WINDOW_SIZE, mprWindowTitle } from '../mprWindow'
 import { PatientSharePanel } from '../components/PatientSharePanel'
+import { GridPicker } from '../components/GridPicker'
 import { PrintPreviewModal } from '../components/PrintPreviewModal'
 import { SeriesThumbnail } from '../components/SeriesThumbnail'
 import { ViewerExportMenu } from '../components/ViewerExportMenu'
@@ -78,7 +77,6 @@ import { defaultPrior, formatStudyDate, matchPriorSeries } from '../priors'
 import type { SeriesDto, StudyDetail, StudyListItem } from '../types'
 import type { LayoutTile } from '../viewerCapture'
 import {
-  LAYOUT_OPTIONS,
   buildSlots,
   clampActiveId,
   addSlot,
@@ -90,6 +88,9 @@ import {
   railStudyOrder,
   studySeriesSummary,
   layoutClassName,
+  layoutGridStyle,
+  panelSpan,
+  pickGrid,
   layoutForCount,
   panelHeaderText,
   splitSlot,
@@ -195,7 +196,7 @@ function StudyRailHeader({ detail, prior }: { detail: StudyDetail; prior: boolea
 
 /** The series a panel shows: the whole series, or the part of it after Split series (Ctrl+F5). */
 function slotSeriesOf(d: StudyDetail | null | undefined, slot: ViewportSlot | undefined): SeriesDto | undefined {
-  const series = slot ? d?.series[slot.seriesIdx] : undefined
+  const series = slot && !slot.empty ? d?.series[slot.seriesIdx] : undefined
   if (!series || !slot?.part) return series
   return { ...series, instances: slot.part.map((i) => series.instances[i]).filter(Boolean) }
 }
@@ -460,7 +461,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const enterMpr = useCallback((kind: 'mpr' | 'vr' = 'mpr') => {
     const slot = slots.find((s) => s.id === activeSlotId)
     const d = studyOf(slot)
-    if (!d || !slot) return
+    if (!d || !slot || slot.empty) return
     const idx = pickDefaultMprSeriesIdx(d.series, d.study.modality, slot.seriesIdx)
     if (idx < 0) return
     if (mprWindows.length >= MAX_MPR_WINDOWS) { setMprLimit(true); return }
@@ -478,17 +479,45 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     return w.map((x) => (x.key === key && x.z !== top ? { ...x, z: top + 1 } : x))
   }), [])
 
-  const applyLayout = useCallback((next: LayoutMode) => {
+  // RadiAnt keeps the image tools on the toolbar, greyed, while the active panel is empty (Split screen picker,
+  // Close all panels). The tools come from the active panel, so the last ones shown are kept as an inert copy.
+  const toolsGhostRef = useRef<HTMLElement | null>(null)
+  const noActiveImage = allClosed || Boolean(slots.find((s) => s.id === activeSlotId)?.empty)
+  useLayoutEffect(() => {
+    if (!toolsSlot) return
+    const ghost = toolsSlot.querySelector<HTMLElement>(':scope > .tools-ghost')
+    const live = [...toolsSlot.children].find((c) => !c.classList.contains('tools-ghost')) as HTMLElement | undefined
+    if (live) {
+      toolsGhostRef.current = live.cloneNode(true) as HTMLElement
+      ghost?.remove()
+      return
+    }
+    if (noActiveImage && !ghost && toolsGhostRef.current) {
+      const copy = toolsGhostRef.current.cloneNode(true) as HTMLElement
+      copy.classList.add('tools-ghost')
+      copy.setAttribute('inert', '')
+      copy.setAttribute('aria-hidden', 'true')
+      toolsSlot.appendChild(copy)
+    }
+  })
+
+  /** RadiAnt Split screen picker: columns × rows; series keep their order, new panels are empty, the last is active. */
+  const [gridPickerAt, setGridPickerAt] = useState<{ x: number; y: number } | null>(null)
+  const splitAnchorRef = useRef<HTMLSpanElement | null>(null)
+  const openGridPicker = useCallback(() => {
+    const r = splitAnchorRef.current?.querySelector('button')?.getBoundingClientRect()
+    setGridPickerAt((cur) => (cur ? null : r ? { x: r.left, y: r.bottom + 2 } : null))
+  }, [])
+  const pickLayout = useCallback((cols: number, rows: number) => {
+    setGridPickerAt(null)
     if (!detail) return
+    const r = pickGrid(cols, rows, allClosed ? [] : slotsRef.current)
     setMaximizedId(null)
     setAllClosed(false)
-    setLayout(next)
-    setSlots((prev) => {
-      const built = buildSlots(next, detail.series.length, prev)
-      setActiveSlotId((id) => clampActiveId(id, built))
-      return built
-    })
-  }, [detail])
+    setLayout(r.layout)
+    setSlots(r.slots)
+    setActiveSlotId(r.activeId)
+  }, [detail, allClosed])
 
   // Seed / clamp slots when series metadata arrives or shrinks.
   useEffect(() => {
@@ -550,8 +579,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const setSlotSeries = useCallback((slotId: string, seriesIdx: number, studyId?: string) => {
     setSlots((prev) => prev.map((s) => {
       if (s.id !== slotId) return s
-      const { wl: _wl, studyId: _old, part: _part, plane: _plane, ...rest } = s
-      void _wl; void _old; void _part; void _plane
+      const { wl: _wl, studyId: _old, part: _part, plane: _plane, empty: _empty, ...rest } = s
+      void _wl; void _old; void _part; void _plane; void _empty
       return { ...rest, ...(studyId ? { studyId } : {}), seriesIdx, instanceIdx: seriesPosRef.current.get(posKey(slotId, studyId, seriesIdx)) ?? 0 }
     }))
   }, [])
@@ -736,7 +765,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const paneTimeKey = (slot: ViewportSlot) => `${slot.id}|${studyOf(slot)?.series[slot.seriesIdx]?.seriesInstanceUid ?? ''}`
   useEffect(() => {
     if (!detail || allClosed) return
-    const missing = () => slots.filter((sl) => paneTimes[paneTimeKey(sl)] === undefined)
+    const missing = () => slots.filter((sl) => !sl.empty && paneTimes[paneTimeKey(sl)] === undefined)
     if (!missing().length) return
     const timer = window.setInterval(() => {
       const found: Record<string, string> = {}
@@ -1175,22 +1204,16 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
             />
             <ToolButton icon={IconPrint} label="Print" shortcut={shortcutText('file.print')} onClick={() => setPrintOpen(true)} />
             <ToolbarSeparator />
+            {/* RadiAnt: the icon opens the 5 × 5 picker, ▾ the menu (no layout entries in RadiAnt's menu). */}
+            <span ref={splitAnchorRef} className="tb-anchor">
             <ToolButton
-              icon={effectiveLayout === '2x2' ? IconLayout2x2 : effectiveLayout === '1x2' ? IconLayout1x2 : IconLayout1x1}
+              icon={IconLayout2x2}
               label="Split screen"
               shortLabel="Layout"
               title="Split screen"
-              iconOpensMenu
+              pressed={Boolean(gridPickerAt)}
+              onClick={openGridPicker}
               menu={(): MenuEntry[] => [
-                ...LAYOUT_OPTIONS.map((opt): MenuEntry => ({
-                  kind: 'item',
-                  id: `layout-${opt.id}`,
-                  label: opt.title,
-                  shortcut: opt.label,
-                  checked: effectiveLayout === opt.id,
-                  onSelect: () => applyLayout(opt.id),
-                })),
-                { kind: 'separator' },
                 { kind: 'item', id: 'open-multiple', label: 'Open multiple series', shortcut: shortcutText('panel.openMultiple'), onSelect: openMultipleSeries },
                 { kind: 'item', id: 'split-series', label: 'Split series', shortcut: shortcutText('panel.splitSeries'), disabled: allClosed, onSelect: splitActiveSeries },
                 { kind: 'separator' },
@@ -1205,6 +1228,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               ]}
               menuLabel="Split screen"
             />
+            </span>
+            {gridPickerAt && <GridPicker anchor={gridPickerAt} onPick={pickLayout} onClose={() => setGridPickerAt(null)} />}
             <SeriesSyncControl
               shownMode={shownSyncMode}
               options={sync.options}
@@ -1369,16 +1394,39 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
             // Shift+F4: nothing open; a click on a series in the rail opens it (RadiAnt shows a black area).
             <div className="viewer-panes viewer-panes-empty" aria-label="No panel open" />
           ) : (
-            <div className={`viewer-panes ${layoutClassName(maximizedId ? '1x1' : effectiveLayout)}`}>
-              {slots.map((slot) => {
+            <div className={`viewer-panes ${layoutClassName(maximizedId ? '1x1' : effectiveLayout)}`} style={maximizedId ? undefined : layoutGridStyle(effectiveLayout) as React.CSSProperties}>
+              {slots.map((slot, slotIndex) => {
                 const slotDetail = studyOf(slot)
                 if (!slotDetail) return null
+                // Rows with fewer panels (RadiAnt: 4 + 4 + 2 …): those panels are wider.
+                const span = maximizedId || !layoutGridStyle(effectiveLayout) ? undefined : panelSpan(effectiveLayout, slotIndex)
+                if (slot.empty) {
+                  // RadiAnt: an empty panel is black, its header has ☐ / × only; a rail click or drop fills it.
+                  return (
+                    <ViewportPane
+                      key={slot.id}
+                      title=""
+                      span={span}
+                      active={slot.id === activeSlotId}
+                      hidden={Boolean(maximizedId && maximizedId !== slot.id)}
+                      maximized={maximizedId === slot.id}
+                      canMaximize={slots.length > 1}
+                      onActivate={() => setActiveSlotId(slot.id)}
+                      onToggleMaximize={() => toggleMaximize(slot.id)}
+                      onClose={() => closePanel(slot.id)}
+                      onDropSeries={(idx, sid) => dropSeries(slot.id, idx, sid)}
+                    >
+                      <div className="viewport viewport-empty" aria-label="Empty panel" />
+                    </ViewportPane>
+                  )
+                }
                 const series = slotDetail.series[slot.seriesIdx]
                 const isActive = slot.id === activeSlotId
                 const hidden = Boolean(maximizedId && maximizedId !== slot.id)
                 return (
                   <ViewportPane
                     key={slot.id}
+                    span={span}
                     title={panelHeaderText(
                       display.hidePatient ? MASK : slotDetail.study.patientName,
                       paneTimes[paneTimeKey(slot)] ?? null,
@@ -1486,6 +1534,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
 function ViewportPane({
   title,
+  span,
   active,
   hidden = false,
   maximized = false,
@@ -1498,6 +1547,8 @@ function ViewportPane({
 }: {
   /** RadiAnt panel header: "<patient> - <date time> - <series>", with ☐ and ×. */
   title: string
+  /** Grid columns this panel spans (a row with fewer panels has wider ones). */
+  span?: number
   active: boolean
   hidden?: boolean
   maximized?: boolean
@@ -1513,7 +1564,7 @@ function ViewportPane({
   return (
     <section
       className={`viewer-pane radiant ${active ? 'active' : ''}${dropping ? ' drop-target' : ''}`}
-      style={hidden ? { display: 'none' } : undefined}
+      style={hidden ? { display: 'none' } : span && span > 1 ? { gridColumn: `span ${span}` } : undefined}
       onMouseDown={onActivate}
       onDragEnter={(e) => { if (accepts(e)) { e.preventDefault(); setDropping(true) } }}
       onDragOver={(e) => { if (accepts(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } }}

@@ -194,6 +194,11 @@ export function IconPrint(props: IconProps) {
   return <svg {...base(props)}><path d="M7 9V3.5h10V9M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2" /><rect x="7" y="14" width="10" height="6.5" rx=".5" /></svg>
 }
 
+/** Settings (gear), as the 3D window's Settings ▾ */
+export function IconSettings(props: IconProps) {
+  return <svg {...base(props)}><circle cx="12" cy="12" r="3" /><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" /><circle cx="12" cy="12" r="6.6" /></svg>
+}
+
 /** Copy selected (Ctrl+C) */
 export function IconCopyMeasurement(props: IconProps) {
   return <svg {...base(props)}><rect x="8.5" y="8.5" width="12" height="12" rx="1.5" /><path d="M15.5 8.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v9A1.5 1.5 0 0 0 5 15.5h3.5" /><ellipse cx="14.5" cy="14.5" rx="3" ry="2" /></svg>
