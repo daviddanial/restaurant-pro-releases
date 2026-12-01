@@ -8,6 +8,7 @@ import com.telerad.study.InstanceRepository;
 import com.telerad.study.Study;
 import com.telerad.study.StudyRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.io.DicomInputStream;
@@ -17,6 +18,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.ByteArrayInputStream;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -24,6 +26,7 @@ import java.util.UUID;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class DicomObjectIngestService {
     private final ObjectStorageService storage;
     private final IngestPublisher publisher;
@@ -36,8 +39,14 @@ public class DicomObjectIngestService {
             String studyInstanceUid,
             String seriesInstanceUid,
             boolean duplicate,
-            boolean stored
-    ) {}
+            boolean stored,
+            /** Images stored from this file: 1 (or 0 for a duplicate); an Enhanced file stores one per frame. */
+            int imagesStored
+    ) {
+        public IngestOneResult(String sopInstanceUid, String studyInstanceUid, String seriesInstanceUid, boolean duplicate, boolean stored) {
+            this(sopInstanceUid, studyInstanceUid, seriesInstanceUid, duplicate, stored, stored ? 1 : 0);
+        }
+    }
 
     @Transactional
     public IngestOneResult ingestBytes(
@@ -60,6 +69,17 @@ public class DicomObjectIngestService {
             throw new IllegalArgumentException("Missing Study/Series/SOP Instance UID");
         }
 
+        if (EnhancedMultiframeSplitter.isEnhanced(attrs)) {
+            List<byte[]> frames = null;
+            try {
+                frames = EnhancedMultiframeSplitter.split(attrs, tsuid);
+            } catch (Exception e) {
+                // A file the extractor cannot split is stored as received (as before), so nothing is lost.
+                log.warn("Could not split Enhanced sop={}: {} — stored as received", sopUid, e.getMessage());
+            }
+            if (frames != null) return ingestEnhanced(tenantId, data, attrs, frames, source, priority, publishSource);
+        }
+
         // An index-only row (image on the hospital server, no cloud copy yet) is not a duplicate.
         boolean duplicate = instanceRepository.findBySopInstanceUid(sopUid)
                 .map(existing -> existing.getStorageKey() != null)
@@ -79,6 +99,29 @@ public class DicomObjectIngestService {
             runAfterCommit(() -> publisher.publish(tenantId, key, studyUid, publishSource, null));
         }
         return new IngestOneResult(sopUid, studyUid, seriesUid, duplicate, !duplicate);
+    }
+
+    /**
+     * Enhanced MR / CT / PET (one file holds the whole series): the viewer cannot show it, so it is split into classic
+     * single-frame images (same series, pixel data unchanged) that are stored like any other image. The original file
+     * is kept as received next to them ({@code …/<series>/enhanced/<sop>.dcm}).
+     */
+    private IngestOneResult ingestEnhanced(UUID tenantId, byte[] data, Attributes attrs, List<byte[]> frames,
+                                           StudySource source, StudyPriority priority, String publishSource) throws Exception {
+        String studyUid = attrs.getString(Tag.StudyInstanceUID);
+        String seriesUid = attrs.getString(Tag.SeriesInstanceUID);
+        String sopUid = attrs.getString(Tag.SOPInstanceUID);
+        String originalKey = tenantId + "/" + studyUid + "/" + seriesUid + "/enhanced/" + sopUid + ".dcm";
+        if (!storage.exists(originalKey)) {
+            storage.put(originalKey, data, "application/dicom");
+        }
+        int stored = 0;
+        for (byte[] frame : frames) {
+            IngestOneResult one = ingestBytes(tenantId, frame, source, priority, publishSource);
+            stored += one.imagesStored();
+        }
+        log.info("Enhanced {} sop={} split into {} images ({} new)", attrs.getString(Tag.SOPClassUID), sopUid, frames.size(), stored);
+        return new IngestOneResult(sopUid, studyUid, seriesUid, stored == 0, stored > 0, stored);
     }
 
     /**
