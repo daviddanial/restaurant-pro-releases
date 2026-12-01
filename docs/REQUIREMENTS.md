@@ -334,6 +334,7 @@ RECEIVED → READY → IN_PROGRESS → REPORTED → DELIVERED
 | **FR-ING-008** | Upload for another hospital by non-admin shall be rejected (403). | P0 | P0 | **Done** |
 | **FR-ING-009** | Invalid DICOM shall be reported in the upload response `errors` list without failing the whole batch silently. | P0 | P0 | **Done** |
 | **FR-ING-010** | Ingest shall publish/consume async messages for reprocessing resilience. | P1 | P1 | **Done** |
+| **FR-ING-011** | Enhanced MR / CT / PET (one file = the whole series) shall be split at ingest — upload, gateway and C-STORE — into classic single-frame images of the same series (dcm4che MultiframeExtractor): per-frame position, orientation, spacing, window and rescale from the functional groups; pixel data unchanged (compressed frames keep their fragment); new SOP UIDs derived from the original so a re-sent file is a duplicate; the original kept as received under `…/<series>/enhanced/<sop>.dcm`; a file that cannot be split is stored as received. | P1 | P1 | **Done** |
 
 **Acceptance (ING-001–005):** Sample CT upload appears on radiologist worklist as READY with instance count ≥ 1.
 

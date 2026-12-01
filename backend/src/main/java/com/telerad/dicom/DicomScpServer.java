@@ -1,6 +1,9 @@
 package com.telerad.dicom;
 
 import com.telerad.config.TeleradProperties;
+import com.telerad.common.StudySource;
+import com.telerad.ingest.DicomObjectIngestService;
+import com.telerad.ingest.EnhancedMultiframeSplitter;
 import com.telerad.ingest.IngestPublisher;
 import com.telerad.storage.ObjectStorageService;
 import com.telerad.tenant.DicomNode;
@@ -36,6 +39,7 @@ public class DicomScpServer {
     private final DicomNodeRepository dicomNodeRepository;
     private final ObjectStorageService storage;
     private final IngestPublisher ingestPublisher;
+    private final DicomObjectIngestService dicomObjectIngestService;
 
     private Device device;
     private ExecutorService executor;
@@ -103,6 +107,19 @@ public class DicomScpServer {
                     return;
                 }
 
+                if (EnhancedMultiframeSplitter.isEnhanced(dataset)) {
+                    // One file = the whole series: split into single-frame images like an upload does.
+                    try {
+                        var one = dicomObjectIngestService.ingestBytes(dicomNode.getTenantId(), bytes, StudySource.CSTORE, null, "CSTORE");
+                        log.info("C-STORE Enhanced from {} sop={} → {} images", callingAe, one.sopInstanceUid(), one.imagesStored());
+                        rsp.setInt(Tag.Status, VR.US, Status.Success);
+                    } catch (Exception e) {
+                        log.error("Failed to split Enhanced C-STORE object {}: {}", iuid, e.getMessage(), e);
+                        rsp.setInt(Tag.Status, VR.US, Status.ProcessingFailure);
+                    }
+                    return;
+                }
+
                 String studyUid = dataset.getString(Tag.StudyInstanceUID, "unknown");
                 String seriesUid = dataset.getString(Tag.SeriesInstanceUID, "unknown");
                 String sopUid = dataset.getString(Tag.SOPInstanceUID, iuid);
@@ -154,6 +171,7 @@ public class DicomScpServer {
                 UID.SecondaryCaptureImageStorage,
                 UID.EnhancedCTImageStorage,
                 UID.EnhancedMRImageStorage,
+                UID.EnhancedPETImageStorage,
                 UID.PositronEmissionTomographyImageStorage,
                 UID.NuclearMedicineImageStorage,
                 UID.XRayAngiographicImageStorage,

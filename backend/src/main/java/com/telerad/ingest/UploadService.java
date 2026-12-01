@@ -44,7 +44,7 @@ public class UploadService {
                 } else {
                     var one = dicomObjectIngestService.ingestBytes(
                             tenantId, file.getBytes(), StudySource.UPLOAD, priority, "UPLOAD");
-                    if (one.stored()) stored++;
+                    stored += one.imagesStored();
                     studyUids.add(one.studyInstanceUid());
                 }
             } catch (Exception e) {
@@ -75,7 +75,7 @@ public class UploadService {
                 try {
                     var one = dicomObjectIngestService.ingestBytes(
                             tenantId, data, StudySource.UPLOAD, priority, "UPLOAD");
-                    if (one.stored()) count++;
+                    count += one.imagesStored();
                     studyUids.add(one.studyInstanceUid());
                 } catch (Exception e) {
                     log.debug("Skipping zip entry {}: {}", entry.getName(), e.getMessage());
