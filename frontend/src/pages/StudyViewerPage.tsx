@@ -62,13 +62,15 @@ import {
 } from '../studyAnnotations'
 import { ImagesNotHere } from '../components/ImagesNotHere'
 import { MprViewer } from '../components/MprViewer'
+import { MprWindow } from '../components/MprWindow'
+import { MAX_MPR_WINDOWS, mprWindowTitle } from '../mprWindow'
 import { PatientSharePanel } from '../components/PatientSharePanel'
 import { PrintPreviewModal } from '../components/PrintPreviewModal'
 import { SeriesThumbnail } from '../components/SeriesThumbnail'
 import { ViewerExportMenu } from '../components/ViewerExportMenu'
 import { clearShareToken, shareApi, shareBlob } from '../shareApi'
 import { resolveImageSource, type ImageSource } from '../imageSource'
-import { pickDefaultMprSeriesIdx, seriesSupportsMpr } from '../mprEligibility'
+import { pickDefaultMprSeriesIdx } from '../mprEligibility'
 import { defaultPrior, formatStudyDate, matchPriorSeries } from '../priors'
 import type { SeriesDto, StudyDetail, StudyListItem } from '../types'
 import {
@@ -227,16 +229,15 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const [activeSlotId, setActiveSlotId] = useState('slot-0')
   /** RadiAnt series synchronization (F5): mode + options, kept per browser. */
   const [sync, setSync] = useState(loadSyncSettings)
-  const [mprMode, setMprMode] = useState(false)
-  const [linkViews, setLinkViews] = useState(true)
-  const [mprSeriesIdx, setMprSeriesIdx] = useState(0)
+  /** RadiAnt 3D MPR windows (floating over the reading layout, which stays as it was). */
+  const [mprWindows, setMprWindows] = useState<{ key: number; studyId?: string; seriesIdx: number; time: string; z: number }[]>([])
+  const mprKeyRef = useRef(0)
+  const [mprLimit, setMprLimit] = useState(false)
   const [printOpen, setPrintOpen] = useState(false)
 
   const [priors, setPriors] = useState<StudyListItem[]>([])
   const [priorId, setPriorId] = useState<string | null>(null)
   const [priorDetail, setPriorDetail] = useState<StudyDetail | null>(null)
-  /** Study MPR shows (the active panel's when MPR opened): a prior's id, or null = current. */
-  const [mprStudyId, setMprStudyId] = useState<string | null>(null)
 
   const viewportRefs = useRef<Record<string, DicomViewportHandle | null>>({})
 
@@ -324,8 +325,6 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const [showRail, setShowRail] = useState(true)
   const [showToolbar, setShowToolbar] = useState(true)
   const [distractionFree, setDistractionFree] = useState(false)
-  /** Series MPR was last opened on (warn once per opening; StrictMode runs effects twice). */
-  const sliceWarnedRef = useRef<string | null>(null)
   const [tic, setTic] = useState<{ stage: 'error' } | { stage: 'pick'; points: TicPoint[] } | { stage: 'curve'; rows: TicRow[] } | null>(null)
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null)
   /** Images that arrived after the study was opened (KB note 15 §6). */
@@ -389,8 +388,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
         setLayout('1x1')
         setSlots(next)
         setActiveSlotId(next[0]?.id ?? 'slot-0')
-        setMprMode(false)
-        setMprSeriesIdx(pickDefaultMprSeriesIdx(data.series, data.study.modality))
+        // A newly opened study closes the previous study's 3D MPR windows.
+        setMprWindows([])
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load study')
@@ -451,25 +450,30 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   ), [detail, priorDetail])
   const studyKeyOf = (d: StudyDetail | null): string | undefined => (d && d !== detail ? d.study.id : undefined)
 
-  // MPR (RadiAnt): the active panel's series, in its study.
-  const mprDetail = mprStudyId && priorDetail?.study.id === mprStudyId ? priorDetail : detail
+  // 3D MPR (RadiAnt): a new window for the active panel's series every time (also for the same series).
   const enterMpr = useCallback(() => {
     const slot = slots.find((s) => s.id === activeSlotId)
     const d = studyOf(slot)
-    if (!d) return
-    const idx = pickDefaultMprSeriesIdx(d.series, d.study.modality, slot?.seriesIdx)
+    if (!d || !slot) return
+    const idx = pickDefaultMprSeriesIdx(d.series, d.study.modality, slot.seriesIdx)
     if (idx < 0) return
-    setMprStudyId(slot?.studyId ?? null)
-    setMprSeriesIdx(idx)
-    setMprMode(true)
-  }, [slots, activeSlotId, studyOf])
-
-  const exitMpr = useCallback(() => {
-    setMprMode(false)
-  }, [])
+    if (mprWindows.length >= MAX_MPR_WINDOWS) { setMprLimit(true); return }
+    const series = d.series[idx]
+    // RadiAnt: opening MPR on a series whose largest slice gap is more than twice the usual one warns once.
+    if (series && isSliceIntervalIrregular(series.instances)) setSliceWarning(true)
+    const time = paneTimes[`${slot.id}|${series?.seriesInstanceUid ?? ''}`] ?? ''
+    const key = ++mprKeyRef.current
+    setMprWindows((w) => [...w, { key, ...(slot.studyId ? { studyId: slot.studyId } : {}), seriesIdx: idx, time, z: key }])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- paneTimes read when opening
+  }, [slots, activeSlotId, studyOf, mprWindows.length, paneTimes])
+  const closeMprWindow = useCallback((key: number) => setMprWindows((w) => w.filter((x) => x.key !== key)), [])
+  const focusMprWindow = useCallback((key: number) => setMprWindows((w) => {
+    const top = Math.max(0, ...w.map((x) => x.z))
+    return w.map((x) => (x.key === key && x.z !== top ? { ...x, z: top + 1 } : x))
+  }), [])
 
   const applyLayout = useCallback((next: LayoutMode) => {
-    if (!detail || mprMode) return
+    if (!detail) return
     setMaximizedId(null)
     setAllClosed(false)
     setLayout(next)
@@ -478,30 +482,19 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       setActiveSlotId((id) => clampActiveId(id, built))
       return built
     })
-  }, [detail, mprMode])
+  }, [detail])
 
   // Seed / clamp slots when series metadata arrives or shrinks.
   useEffect(() => {
-    if (!detail || mprMode) return
+    if (!detail) return
     setSlots((prev) => buildSlots(layout, detail.series.length, prev))
-  }, [detail?.series.length, layout, detail, mprMode])
+  }, [detail?.series.length, layout, detail])
 
   const slotsRef = useRef(slots)
   slotsRef.current = slots
   const activeSlot = slots.find((s) => s.id === activeSlotId) ?? slots[0]
   const activeSeriesIdx = activeSlot?.seriesIdx ?? 0
   const activeDetail = studyOf(activeSlot) ?? detail
-  const mprSeries = mprDetail?.series?.[mprSeriesIdx]
-
-  // RadiAnt: opening 3D MPR (and 3D VR, our MPR's 4th pane) on a series whose largest slice gap is more
-  // than twice the usual one shows "The slice interval is not regular…" once; no badge afterwards.
-  useEffect(() => {
-    if (!mprMode || !mprSeries) { sliceWarnedRef.current = null; return }
-    const key = mprSeries.seriesInstanceUid
-    if (sliceWarnedRef.current === key) return
-    sliceWarnedRef.current = key
-    if (isSliceIntervalIrregular(mprSeries.instances)) setSliceWarning(true)
-  }, [mprMode, mprSeries])
 
   const mprEligible = Boolean(
     activeDetail && pickDefaultMprSeriesIdx(activeDetail.series, activeDetail.study.modality) >= 0,
@@ -524,7 +517,6 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       setSlots(rest)
       setLayout(layoutForCount(rest.length))
       setActiveSlotId((a) => clampActiveId(a, rest))
-      setMprStudyId(null)
       return
     }
     const left = slotsRef.current.find((s) => !s.studyId) ?? buildSlots('1x1', detail.series.length)[0]
@@ -572,7 +564,6 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     const seriesIdx = detail.series.findIndex((s) => s.seriesInstanceUid === k.seriesInstanceUid)
     if (seriesIdx < 0) return
     const instanceIdx = Math.max(0, detail.series[seriesIdx].instances.findIndex((i) => i.sopInstanceUid === k.sopInstanceUid))
-    if (mprMode) setMprMode(false)
     if (allClosed) {
       setAllClosed(false)
       setLayout('1x1')
@@ -586,17 +577,10 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       : undefined
     setSlots((prev) => prev.map((s) => (s.id === targetId ? { id: s.id, seriesIdx, instanceIdx, ...(wl ? { wl } : {}) } : s)))
     setActiveSlotId(targetId)
-  }, [detail, mprMode, slots, activeSlot, allClosed])
+  }, [detail, slots, activeSlot, allClosed])
 
   /** Rail click (RadiAnt): the series goes into the active panel; Ctrl+click opens a new panel. Any study. */
   const onSeriesSelect = useCallback((seriesIdx: number, newPanel = false, studyId?: string) => {
-    if (mprMode) {
-      const d = studyId ? priorDetail : detail
-      if (!d || !seriesSupportsMpr(d.series[seriesIdx], d.study.modality)) return
-      setMprStudyId(studyId ?? null)
-      setMprSeriesIdx(seriesIdx)
-      return
-    }
     if (newPanel && !allClosed) {
       // RadiAnt Ctrl+click: the series opens in a new panel (1×1 → 1×2 → 3 → 2×2 → 3 + 2 → 3×2).
       const grown = addSlot(slots, seriesIdx, studyId)
@@ -621,7 +605,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     if (!targetId) return
     setSlotSeries(targetId, seriesIdx, studyId)
     setActiveSlotId(targetId)
-  }, [mprMode, detail, priorDetail, activeSlot?.id, slots, setSlotSeries, allClosed])
+  }, [detail, priorDetail, activeSlot?.id, slots, setSlotSeries, allClosed])
 
   // ---------------------------------------------------------------- panels (RadiAnt ☐ / × / Ctrl+F4 / Shift+F4)
   /** Rail drag (RadiAnt): the dropped series replaces the panel's series and the panel becomes active. */
@@ -641,12 +625,11 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   }, [display.hidePatient])
   const currentTooltip = useMemo(() => (detail ? tooltipFor(detail) : undefined), [detail, tooltipFor])
   const priorTooltip = useMemo(() => (priorDetail ? tooltipFor(priorDetail) : undefined), [priorDetail, tooltipFor])
-  const panelsEditable = !mprMode
 
   // ---------------------------------------------------------------- Open multiple series (RadiAnt F4)
   const [openSeriesRows, setOpenSeriesRows] = useState<OpenSeriesRow[] | null>(null)
   const openMultipleSeries = useCallback(() => {
-    if (!detail || mprMode) return
+    if (!detail) return
     const studies = railStudyOrder([detail, ...(priorDetail && priorId ? [priorDetail] : [])])
     const pairs = studies.flatMap((d) => d.series.map((s, seriesIdx) => ({ d, s, seriesIdx })))
     const rowOf = ({ d, s, seriesIdx }: (typeof pairs)[number], time: string): OpenSeriesRow => ({
@@ -663,10 +646,10 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     void Promise.all(pairs.map((p) => seriesDateTime(p.d, p.s))).then((times) => {
       setOpenSeriesRows((cur) => (cur ? pairs.map((p, i) => rowOf(p, times[i])) : cur))
     })
-  }, [detail, priorDetail, priorId, mprMode])
+  }, [detail, priorDetail, priorId])
   /** RadiAnt Split series (Ctrl+F5) on the active panel; rules in splitSeries.ts. */
   const splitActiveSeries = useCallback(() => {
-    if (mprMode || allClosed) return
+    if (allClosed) return
     const slot = slots.find((s) => s.id === activeSlotId)
     const series = slotSeriesOf(studyOf(slot), slot)
     if (!slot || !series || slot.plane) return
@@ -679,7 +662,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     setLayout(layoutForCount(r.slots.length))
     setSlots(r.slots)
     setActiveSlotId(r.activeId)
-  }, [mprMode, allClosed, slots, activeSlotId, studyOf])
+  }, [allClosed, slots, activeSlotId, studyOf])
   /**
    * RadiAnt MPR ▾ Coronal (Ctrl+Alt+1) / Sagittal (Ctrl+Alt+2) / Axial (Ctrl+Alt+3) on the active panel only.
    * Axial goes back to the original images at image 1 (as RadiAnt).
@@ -689,7 +672,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     return Boolean(series && canReformat(series.instances))
   }, [activeDetail, activeSlot])
   const setActivePlane = useCallback((plane: ReformatPlane | null) => {
-    if (mprMode || allClosed || !activeCanReformat) return
+    if (allClosed || !activeCanReformat) return
     setSlots((prev) => prev.map((s) => {
       if (s.id !== activeSlotId) return s
       const { plane: _old, wl: _wl, ...rest } = s
@@ -697,7 +680,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
       if (!plane) return _old ? { ...rest, instanceIdx: 0 } : s
       return { ...rest, plane }
     }))
-  }, [mprMode, allClosed, activeCanReformat, activeSlotId])
+  }, [allClosed, activeCanReformat, activeSlotId])
   const openChosenSeries = useCallback((chosen: OpenSeriesRow[]) => {
     setOpenSeriesRows(null)
     const r = slotsForSeries(chosen, slots)
@@ -711,25 +694,23 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   const linuxConsoleKeys = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)
     ? 'On Linux Ctrl+Alt+F2 / F3 switch the console; use this menu' : undefined
   const closeAllPanels = useCallback(() => {
-    if (!panelsEditable) return
     setMaximizedId(null)
     setAllClosed(true)
-  }, [panelsEditable])
+  }, [])
   const closePanel = useCallback((id: string) => {
-    if (!panelsEditable || allClosed) return
+    if (allClosed) return
     if (slots.length <= 1) { closeAllPanels(); return }
     const next = closeSlot(slots, id, activeSlotId)
     setMaximizedId(null)
     setLayout(layoutForCount(next.slots.length))
     setSlots(next.slots)
     setActiveSlotId(next.activeId)
-  }, [panelsEditable, allClosed, slots, activeSlotId, closeAllPanels])
+  }, [allClosed, slots, activeSlotId, closeAllPanels])
   const toggleMaximize = useCallback((id: string) => {
-    if (!panelsEditable || slots.length < 2) return
+    if (slots.length < 2) return
     setMaximizedId((cur) => (cur === id ? null : id))
     setActiveSlotId(id)
-  }, [panelsEditable, slots.length])
-  useEffect(() => { if (!panelsEditable) setMaximizedId(null) }, [panelsEditable])
+  }, [slots.length])
   useEffect(() => {
     if (maximizedId && !slots.some((s) => s.id === maximizedId)) setMaximizedId(null)
   }, [maximizedId, slots])
@@ -737,7 +718,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   // Header date/time: read once from the image the panel shows (already loaded, never downloaded again).
   const paneTimeKey = (slot: ViewportSlot) => `${slot.id}|${studyOf(slot)?.series[slot.seriesIdx]?.seriesInstanceUid ?? ''}`
   useEffect(() => {
-    if (!detail || !panelsEditable || allClosed) return
+    if (!detail || allClosed) return
     const missing = () => slots.filter((sl) => paneTimes[paneTimeKey(sl)] === undefined)
     if (!missing().length) return
     const timer = window.setInterval(() => {
@@ -752,7 +733,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     }, 600)
     return () => window.clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail, slots, paneTimes, panelsEditable, allClosed])
+  }, [detail, slots, paneTimes, allClosed])
 
   /** ←/→/Home/End in a pane (RadiAnt): previous/next/first/last series of the panel's study, stopping at the ends. */
   const stepSeries = useCallback((slotId: string, step: SeriesStep) => {
@@ -767,10 +748,10 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
   // ---------------------------------------------------------------- series synchronization
 
   /** Geometry of each visible pane (any study). Recomputed only when a pane's series changes. */
-  const paneSeriesKey = !detail || mprMode || allClosed ? ''
+  const paneSeriesKey = !detail || allClosed ? ''
     : slots.map((sl) => `${sl.id}:${sl.studyId ?? ''}:${sl.seriesIdx}:${sl.part ? `${sl.part[0]}+${sl.part.length}` : ''}:${sl.plane ?? ''}`).join('|')
   const syncPanes = useMemo((): { id: string; pane: SyncPane }[] => {
-    if (!detail || mprMode || allClosed) return []
+    if (!detail || allClosed) return []
     // A reformatted panel (coronal / sagittal) has no stack geometry: it does not take part in sync.
     return slots.filter((sl) => !sl.plane).flatMap((sl) => {
       const d = studyOf(sl)
@@ -925,11 +906,10 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
   // RadiAnt Annotations ▾: F12, Shift+F12, Alt+F12 for every pane; Ctrl+Alt+T for the active pane's image.
   const showDicomTags = useCallback(() => {
-    if (mprMode) return
     const handle = viewportRefs.current[activeSlotId]
     const target = handle?.dicomTagsTarget()
     if (target) setTagsTarget(target)
-  }, [mprMode, activeSlotId])
+  }, [activeSlotId])
   // RadiAnt Generate time-intensity curve (Ctrl+Shift+E): the ellipse on the image each panel shows,
   // one point per series; fewer than two series → RadiAnt's error.
   const ticBusy = useRef(false)
@@ -941,7 +921,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
         .filter((h): h is DicomViewportHandle => Boolean(h))
       const points: TicPoint[] = []
       const seen = new Set<string>()
-      for (const h of mprMode ? [] : handles) {
+      for (const h of handles) {
         const src = await h.timeIntensitySource().catch(() => null)
         if (!src) continue
         const ds = await loadDataSet(src.imageId).catch(() => null)
@@ -957,7 +937,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     } finally {
       ticBusy.current = false
     }
-  }, [mprMode])
+  }, [])
   useEffect(() => {
     const on = () => { void startTimeIntensity() }
     window.addEventListener(TIME_INTENSITY_EVENT, on)
@@ -989,9 +969,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
     const linux = id === 'annot.dicomTags' && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)
     return {
       kind: 'item', id, label: sc.label, shortcut: shortcutText(id), checked,
-      disabled: id === 'annot.dicomTags' && mprMode,
-      title: id === 'annot.dicomTags' && mprMode ? 'Exit MPR to see the tags of an image'
-        : linux ? 'On Ubuntu Ctrl+Alt+T opens a terminal; use this menu entry' : undefined,
+      title: linux ? 'On Ubuntu Ctrl+Alt+T opens a terminal; use this menu entry' : undefined,
       onSelect: () => runAnnotationCommand(id),
     }
   })
@@ -1039,9 +1017,10 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
   const study = detail.study
   // Export, print and the MPR volume follow the active panel's study (RadiAnt).
-  const toolStudy = (mprMode ? mprDetail : activeDetail) ?? detail
-  const exportSeries = mprMode ? mprSeries : slotSeriesOf(activeDetail, activeSlot)
-  const exportInstance = exportSeries?.instances?.[mprMode ? 0 : (activeSlot?.instanceIdx ?? 0)] ?? exportSeries?.instances?.[0]
+  // Export and print follow the active panel's study (RadiAnt).
+  const toolStudy = activeDetail ?? detail
+  const exportSeries = slotSeriesOf(activeDetail, activeSlot)
+  const exportInstance = exportSeries?.instances?.[activeSlot?.instanceIdx ?? 0] ?? exportSeries?.instances?.[0]
   const railStudies = railStudyOrder([detail, ...(priorDetail && priorId ? [priorDetail] : [])])
 
   return (
@@ -1089,7 +1068,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               {shareMode && <span className="badge">Shared study</span>}
             </div>
 
-            {priors.length > 0 && !mprMode && (
+            {priors.length > 0 && (
               <div className="viewer-compare">
                 <label className="viewer-compare-pick">
                   <span>Compare</span>
@@ -1180,8 +1159,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               icon={effectiveLayout === '2x2' ? IconLayout2x2 : effectiveLayout === '1x2' ? IconLayout1x2 : IconLayout1x1}
               label="Split screen"
               shortLabel="Layout"
-              disabled={mprMode}
-              title={mprMode ? 'Exit MPR to change layout' : 'Split screen'}
+              title="Split screen"
               iconOpensMenu
               menu={(): MenuEntry[] => [
                 ...LAYOUT_OPTIONS.map((opt): MenuEntry => ({
@@ -1193,11 +1171,11 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                   onSelect: () => applyLayout(opt.id),
                 })),
                 { kind: 'separator' },
-                { kind: 'item', id: 'open-multiple', label: 'Open multiple series', shortcut: shortcutText('panel.openMultiple'), disabled: !panelsEditable, onSelect: openMultipleSeries },
-                { kind: 'item', id: 'split-series', label: 'Split series', shortcut: shortcutText('panel.splitSeries'), disabled: !panelsEditable || allClosed, onSelect: splitActiveSeries },
+                { kind: 'item', id: 'open-multiple', label: 'Open multiple series', shortcut: shortcutText('panel.openMultiple'), onSelect: openMultipleSeries },
+                { kind: 'item', id: 'split-series', label: 'Split series', shortcut: shortcutText('panel.splitSeries'), disabled: allClosed, onSelect: splitActiveSeries },
                 { kind: 'separator' },
-                { kind: 'item', id: 'panel-close', label: 'Close active panel', shortcut: shortcutText('panel.close'), disabled: !panelsEditable || allClosed, onSelect: () => closePanel(activeSlotId) },
-                { kind: 'item', id: 'panel-close-all', label: 'Close all panels', shortcut: shortcutText('panel.closeAll'), disabled: !panelsEditable || allClosed, onSelect: closeAllPanels },
+                { kind: 'item', id: 'panel-close', label: 'Close active panel', shortcut: shortcutText('panel.close'), disabled: allClosed, onSelect: () => closePanel(activeSlotId) },
+                { kind: 'item', id: 'panel-close-all', label: 'Close all panels', shortcut: shortcutText('panel.closeAll'), disabled: allClosed, onSelect: closeAllPanels },
                 { kind: 'separator' },
                 { kind: 'item', id: 'series-bar', label: 'Series preview bar', shortcut: shortcutText('view.seriesBar'), checked: showRail, title: linuxConsoleKeys, onSelect: () => setShowRail((v) => !v) },
                 { kind: 'item', id: 'toolbar', label: 'Toolbar and statusbar', shortcut: shortcutText('view.toolbar'), checked: showToolbar, title: linuxConsoleKeys, onSelect: () => setShowToolbar((v) => !v) },
@@ -1207,24 +1185,13 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               ]}
               menuLabel="Split screen"
             />
-            {mprMode ? (
-              <label className="viewer-compare-sync">
-                <input
-                  type="checkbox"
-                  checked={linkViews}
-                  onChange={(e) => setLinkViews(e.target.checked)}
-                />
-                Link views
-              </label>
-            ) : (
-              <SeriesSyncControl
-                shownMode={shownSyncMode}
-                options={sync.options}
-                blocked={syncBlocked}
-                onCycle={cycleSync}
-                onToggleOption={toggleSyncOption}
-              />
-            )}
+            <SeriesSyncControl
+              shownMode={shownSyncMode}
+              options={sync.options}
+              blocked={syncBlocked}
+              onCycle={cycleSync}
+              onToggleOption={toggleSyncOption}
+            />
             <ToolButton
               icon={IconAnnotations}
               label="Toggle annotations"
@@ -1243,15 +1210,14 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 icon={IconMpr}
                 label="Multiplanar Reconstructions"
                 shortLabel="MPR"
-                pressed={mprMode}
                 // RadiAnt greys the button for a series that is not a volume (e.g. a Topogram).
-                disabled={!mprMode && !activeCanReformat}
-                onClick={() => (mprMode ? exitMpr() : enterMpr())}
+                disabled={!activeCanReformat}
+                onClick={enterMpr}
                 menu={(): MenuEntry[] => {
                   const plane = activeSlot?.plane ?? null
-                  const off = mprMode || allClosed || !activeCanReformat
+                  const off = allClosed || !activeCanReformat
                   return [
-                    { kind: 'item', id: 'mpr-3d', label: '3D MPR', checked: mprMode, onSelect: () => (mprMode ? exitMpr() : enterMpr()) },
+                    { kind: 'item', id: 'mpr-3d', label: '3D MPR', disabled: !activeCanReformat, onSelect: enterMpr },
                     { kind: 'separator' },
                     { kind: 'item', id: 'mpr-coronal', label: 'Coronal', shortcut: shortcutText('mpr.coronal'), checked: !off && plane === 'coronal', disabled: off, onSelect: () => setActivePlane('coronal') },
                     { kind: 'item', id: 'mpr-sagittal', label: 'Sagittal', shortcut: shortcutText('mpr.sagittal'), checked: !off && plane === 'sagittal', disabled: off, onSelect: () => setActivePlane('sagittal') },
@@ -1347,11 +1313,9 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
             <p className="rail-patient">
               {display.hidePatient ? MASK : (study.patientName || 'Unknown patient').replace(/\^+/g, ' ').trim()}
             </p>
-            {mprMode && <p className="viewer-series-label">Series → MPR volume</p>}
             {railStudies.map((d) => {
               const key = studyKeyOf(d)
-              const shown = mprMode ? ((mprStudyId ?? undefined) === key ? mprSeriesIdx : null)
-                : allClosed ? null
+              const shown = allClosed ? null
                   : (activeSlot?.studyId === key ? activeSeriesIdx : null)
               return (
                 <div key={d.study.id} className="rail-study-block">
@@ -1362,7 +1326,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                     series={d.series}
                     activeIdx={shown}
                     onSelect={(idx, newPanel) => onSeriesSelect(idx, newPanel, key)}
-                    draggable={panelsEditable}
+                    draggable
                     tooltip={key ? priorTooltip : currentTooltip}
                   />
                 </div>
@@ -1370,21 +1334,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
             })}
           </aside>
 
-          {mprMode && mprSeries ? (
-            <MprViewer
-              key={`${toolStudy.study.studyInstanceUid}:${mprSeries.seriesInstanceUid}`}
-              studyUid={toolStudy.study.studyInstanceUid}
-              seriesUid={mprSeries.seriesInstanceUid}
-              instances={mprSeries.instances.map((i) => ({
-                sopUid: i.sopInstanceUid,
-                numberOfFrames: i.numberOfFrames,
-                imagePositionPatient: i.imagePositionPatient,
-                imageOrientationPatient: i.imageOrientationPatient,
-              }))}
-              modality={mprSeries.modality || toolStudy.study.modality}
-              linkViews={linkViews}
-            />
-          ) : allClosed ? (
+          {allClosed ? (
             // Shift+F4: nothing open; a click on a series in the rail opens it (RadiAnt shows a black area).
             <div className="viewer-panes viewer-panes-empty" aria-label="No panel open" />
           ) : (
@@ -1434,6 +1384,44 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
           )}
         </div>
       </div>
+      {/* RadiAnt 3D MPR windows: over the reading layout, which keeps working underneath. */}
+      {mprWindows.map((w, n) => {
+        const d = w.studyId ? (priorDetail?.study.id === w.studyId ? priorDetail : null) : detail
+        const series = d?.series[w.seriesIdx]
+        if (!d || !series) return null
+        const minimized = mprWindows.slice(0, n).length
+        return (
+          <MprWindow
+            key={w.key}
+            title={mprWindowTitle(display.hidePatient ? MASK : d.study.patientName ?? '', w.time, series.seriesDescription || `Series ${series.seriesNumber ?? w.seriesIdx + 1}`)}
+            index={n}
+            // 51–53 by focus order: below the tags / curve windows (55), menus (60) and dialogs (70).
+            z={50 + 1 + [...mprWindows].sort((a, b) => a.z - b.z).findIndex((x) => x.key === w.key)}
+            minimizedSlot={minimized}
+            onFocus={() => focusMprWindow(w.key)}
+            onClose={() => closeMprWindow(w.key)}
+          >
+            <MprViewer
+              studyUid={d.study.studyInstanceUid}
+              seriesUid={series.seriesInstanceUid}
+              instances={series.instances.map((i) => ({
+                sopUid: i.sopInstanceUid,
+                numberOfFrames: i.numberOfFrames,
+                imagePositionPatient: i.imagePositionPatient,
+                imageOrientationPatient: i.imageOrientationPatient,
+              }))}
+              modality={series.modality || d.study.modality}
+            />
+          </MprWindow>
+        )
+      })}
+      {mprLimit && (
+        <MessageDialog
+          heading="3D MPR"
+          text={`Telerad keeps at most ${MAX_MPR_WINDOWS} 3D MPR windows open (each holds the whole volume in memory). Close one to open another.`}
+          onClose={() => setMprLimit(false)}
+        />
+      )}
       <PrintPreviewModal
         open={printOpen}
         onClose={() => setPrintOpen(false)}
@@ -1589,6 +1577,7 @@ function SlotViewport({
         plane={slot.plane}
         active={active}
         showToolbar={showToolbar}
+        onSeriesStep={onSeriesStep}
       />
     )
   }

@@ -3125,3 +3125,50 @@ body.telerad-distraction-free .topbar { display: none; }
 .reformat-letter.bottom { bottom: 0.4rem; left: 50%; transform: translateX(-50%); }
 .reformat-letter.left { left: 0.5rem; top: 50%; transform: translateY(-50%); }
 .reformat-letter.right { right: 0.5rem; top: 50%; transform: translateY(-50%); }
+
+/* RadiAnt 3D MPR window (floating over the reading layout; drag, resize, minimise, maximise, close). */
+.mpr-window {
+  position: fixed; display: flex; flex-direction: column; background: #0b1220; color: #e2e8f0;
+  border: 1px solid #475569; border-radius: 6px; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6); overflow: hidden; outline: none;
+}
+.mpr-window-max { border-radius: 0; }
+.mpr-window-min { height: auto; }
+.mpr-window-titlebar {
+  display: flex; align-items: center; gap: 4px; height: 30px; flex: 0 0 30px; padding: 0 4px 0 10px;
+  background: #1e293b; cursor: move; user-select: none; touch-action: none;
+}
+.mpr-window-max .mpr-window-titlebar, .mpr-window-min .mpr-window-titlebar { cursor: default; }
+.mpr-window-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.mpr-window-btn {
+  width: 28px; height: 22px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: #cbd5e1; cursor: pointer;
+}
+.mpr-window-btn svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.mpr-window-btn:hover { background: #334155; }
+.mpr-window-close:hover { background: #b91c1c; color: #fff; }
+.mpr-window-body { flex: 1; min-height: 0; display: flex; }
+.mpr-window .viewport { min-height: 0; }
+.mpr-window-grip { position: absolute; z-index: 3; }
+.mpr-window-grip.e { top: 30px; right: 0; bottom: 10px; width: 6px; cursor: ew-resize; }
+.mpr-window-grip.s { left: 0; right: 10px; bottom: 0; height: 6px; cursor: ns-resize; }
+.mpr-window-grip.se { right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+
+/* RadiAnt 3D MPR panes: layout by grid areas; label, coloured square (white dot = active), window, letters. */
+.viewer-panes.layout-mpr-radiant { display: grid; flex: 1; min-height: 0; gap: 2px; background: #1f2937; }
+.viewer-pane.mpr-pane { position: relative; min-height: 0; min-width: 0; background: #000; border: 0; border-radius: 0; }
+.viewer-pane.mpr-pane .viewport { position: absolute; inset: 0; min-height: 0; background: #000; }
+.mpr-pane-label, .mpr-pane-wl, .mpr-letter {
+  position: absolute; z-index: 2; pointer-events: none; font-size: 11px; color: rgba(248, 250, 252, 0.92); text-shadow: 0 1px 2px #000;
+}
+.mpr-pane-label { top: 4px; left: 6px; }
+.mpr-pane-wl { bottom: 4px; left: 6px; }
+.mpr-pane-square { position: absolute; z-index: 2; top: 4px; right: 4px; width: 14px; height: 14px; display: grid; place-items: center; pointer-events: none; }
+.mpr-pane-dot { width: 6px; height: 6px; background: #fff; }
+.mpr-letter { color: #e2e8f0; }
+.mpr-letter.top { top: 4px; left: 50%; transform: translateX(-50%); }
+.mpr-letter.bottom { bottom: 4px; left: 50%; transform: translateX(-50%); }
+.mpr-letter.left { left: 6px; top: 50%; transform: translateY(-50%); }
+.mpr-letter.right { right: 6px; top: 50%; transform: translateY(-50%); }
+.mpr-root:focus { outline: none; }
+.mpr-toolbar .tb-btn { color: #cbd5e1; }
+.mpr-tb-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: #334155; }
+.mpr-root.mpr-tool-thickness .mpr-pane:not(.mpr-fourth) .viewport { cursor: ns-resize; }

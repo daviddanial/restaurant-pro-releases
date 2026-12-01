@@ -472,23 +472,148 @@ RadiAnt 2026.1 on P04 Liver_Delay (512 rows × 732 columns, 0.457 mm pixels, 239
   (one slice per pixel row, slice floor(N/2)+1), S at the top, "T: 0.5mm", window unchanged; header unchanged.
 - Ctrl+Alt+2: sagittal, 367/732 (one slice per column). Ctrl+Alt+3: back to the original images at image 1 (from
   61/239 → 1/239).
+- Home on a reformatted panel goes to the first series (Topogram, normal images), like Home / End / ← / → on any
+  panel; numbering runs the same way in RadiAnt and Telerad (lower Im toward the back: RadiAnt 160 kidney level,
+  248 bowel and iliac wings; Telerad 160 spine and kidney, 252 bowel and hips — Telerad's 160 looked a few mm deeper,
+  possibly RadiAnt not yet redrawn after fast wheel clicks; not confirmed).
 - F2 does nothing on a reformatted panel (the MIP/MinIP/Avg + thickness part of the card is the 3D MPR window's,
   which Telerad already has). A Topogram (1 image) greys the MPR button (with cine and 3D).
 
 Telerad: a reformatted panel is a Cornerstone volume view (`ReformatViewport`) sliced along the volume's own rows /
 columns, so the tilted P04 gives 512 / 732 slices like RadiAnt (room axes gave 533 / 764). Opens on floor(N/2)+1;
 overlay WL/WW (same conversion as the stack panels), "n / N", "T: 0.5mm", orientation letters measured on screen;
-F12 hides them. Wheel down = next slice, Ctrl+wheel zooms; ↑ ↓ PageUp PageDown (10) Home End; mouse buttons follow
+F12 hides them. Wheel down = next slice, Ctrl+wheel zooms; ↑ ↓ PageUp PageDown (10); ← → Home End change the series
+and leave the reformat (as RadiAnt); mouse buttons follow
 the shared RadiAnt bindings (Browse, Window, Pan, Zoom; Ctrl+left = window), with Browse/Window/Pan/Zoom buttons in
 the toolbar. A rail click shows the clicked series' normal images. Split series is off on a reformatted panel.
 
 Not on a reformatted panel yet (they stay on the original images): measurements (RadiAnt allows them, keeps none),
 key images, export of the reformatted image, DICOM tags, sync and time-intensity. Telerad's stack panels show no
-orientation letters (RadiAnt does) — a separate gap. Not checked in RadiAnt (trial ended): which end is Im 1.
+orientation letters (RadiAnt does) — a separate gap.
 Reference lines from the MPR window (card 6.5) need the floating MPR window (card 6.1).
 
 Browser (P04, Liver_Delay | Liver_Delay): Ctrl+Alt+1 on the right panel → 257/512, WL 90 / WW 190, T: 0.5mm, S I R L;
-left panel unchanged; Ctrl+Alt+2 → 367/732, S I A P; Ctrl+Alt+3 → 1/239; MPR ▾ ticks Coronal; ↓ 258, PageDown 268,
-Home 1, End 512; wheel 257 → 260 → 258; Ctrl+wheel no scroll; middle drag WW 190 → 670; Browse drag down 257 → 297;
+left panel unchanged; Ctrl+Alt+2 → 367/732, S I A P; Ctrl+Alt+3 → 1/239; MPR ▾ ticks Coronal; ↓ 258, PageDown 268;
+Home → Topogram, ← → previous series, End → last series (normal images); wheel 257 → 260 → 258; Ctrl+wheel no scroll; middle drag WW 190 → 670; Browse drag down 257 → 297;
 F12 hides the overlay; maximise / restore / close; rail click → normal images; Topogram → MPR button grey and
 Ctrl+Alt+1 does nothing; two full cycles with no console error or WebGL warning.
+
+## Card 6.1 (part 1) — Floating 3D MPR window (done, FR-VW-037), 2026-11-30
+
+RadiAnt 2026.1 on P04 (main window 1850 × 1016 at 70,101):
+- MPR button (or MPR ▾ → 3D MPR) opens a separate window "3D MPR - ANON P04 - 3/15/2026 11:18:32 AM - Liver_Delay 2.00
+  Br40 S5 ax" (no age), 800 × 600 at 605,311 (centred over the main window); move, resize, minimise, maximise, close.
+- Not modal: with the window open, a rail click changed the main panel (Liver_Vein); the window stayed.
+- Every click opens a new window, also for the same series (3 windows: Delay, Vein, Vein). Esc does not close it.
+- Inside (for part 2): sagittal top-left, axial bottom-left, coronal right half; squares sagittal blue, axial yellow,
+  coronal pink; lines with round handles; "MPR" top-left, "WL: 90 WW: 190 [D]" bottom-left; double-click a pane →
+  fills the window, again → back. Layout ▾: ✓ 2 Columns [2|1] · 2 Columns [1|2] · 3 Columns · 2 Rows [2|1] · 2 Rows
+  [1|2] · 3 Rows │ Next layout F4 │ Maximize viewport Enter. Toolbar: reset, save ▾, print ▾ │ layout ▾, crosshair ▾
+  │ 3D rotate, roll, browse, pan, zoom ▾, window ▾, thickness ▾ │ measurements ▾ │ settings … full screen. No 3D / MIP
+  pane (3D VR is its own window, card 8.2).
+
+Telerad (part 1): MPR no longer replaces the reading layout. It opens `MprWindow` over the page (800 × 600 centred,
+each next one 24 px lower), RadiAnt title, drag / resize (edges, corner) / minimise (bar at the bottom) / maximise
+(also double-click the title) / close; the window comes to the front when clicked; viewer keys stand down while it has
+the focus. Every click opens a new window; at most 3 (each keeps its own volume in memory) — a fourth shows a message.
+Inside is today's MPR view unchanged (axial | sagittal / coronal | MIP-VR, with the nine 3D presets) with Link views
+moved into its toolbar; resizing keeps zoom, pan and slices. Part 2: RadiAnt's panes, colours, overlay, layouts and
+toolbar; pop-out to a second browser window with the reference lines (card 6.5).
+
+Browser (P04, Liver_Art | Liver_Delay): window 800 × 600 at 525,138 in a 1850 × 876 page, title as RadiAnt; panels
+underneath unchanged (same slices, W/L, zoom); drag −200/−60, resize to 950 × 700, minimise → bar 260 × 32 at the
+bottom, restore same place and size, maximise → 1850 × 876, restore; rail click with the window open → Liver_Vein in
+the active panel; 2nd and 3rd windows (same series too), 4th → message; ↓ with the focus in the window does not move
+the panels (control without window: 1 → 4); close all → panels unchanged; GAP2_5 series → slice interval warning,
+then the window. Open/close on a normal series: no console errors.
+
+Found (pre-existing, MprViewer unchanged): on the GAP2_5 test series (irregular gaps) Cornerstone cannot build the
+volume geometry; the crosshairs throw on every camera change and the MIP pane stays empty. To fix with part 2.
+
+## Card 6.1 (part 2a) — 3D MPR window panes: layouts, colours, overlay, F4 / Enter / double-click (done, FR-VW-038), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay (3D MPR window):
+- Default 2 Columns [2|1]: sagittal (top-left, active: white dot in its blue square), axial (bottom-left, yellow),
+  coronal (right half, pink). Colours sampled: sagittal #33bbff, axial #ffe30d, coronal #ff3d89; the reference lines
+  use the colour of the plane they show (sagittal pane: yellow axial line, pink coronal line).
+- Each pane: "MPR" top-left, "WL: 90 WW: 190 [D]" bottom-left, orientation letters at the line ends.
+- Clicking a pane moves the white dot there. Enter maximises the active pane, Enter again restores; double-click the same.
+- F4 order: 2 Columns [2|1] → [1|2] (coronal | sagittal over axial) → 3 Columns (sagittal | coronal | axial) →
+  2 Rows [2|1] (sagittal | coronal over a wide axial) → 2 Rows [1|2] (wide axial over sagittal | coronal) → 3 Rows
+  (sagittal / coronal / axial) → back.
+- Lines: hovering shows a dot at the crossing; dragging a line away from the centre rotates it (oblique) — crosshair
+  tool behaviour, part 2b.
+
+Telerad: the same default layout, the six layouts in Layout ▾ (+ Telerad "2 × 2 with 3D", the MIP / VR pane with the
+nine 3D presets, built only while that layout shows), Next layout F4, Maximize viewport Enter, double-click; RadiAnt
+colours on squares and crosshair lines, white dot on the active pane, "MPR" / "WL … [D]" / letters per pane.
+Fix: the page re-rendered MprViewer with a new (equal) image list, which reloaded the volume under the open panes and
+broke the crosshairs ("Cannot read properties of undefined (reading '0')", hundreds per second); it reloads only when
+the series' images change. (It showed with the GAP2_5 series because closing its warning re-rendered the page.)
+
+Browser (P04 Liver_Delay): default layout and overlay as RadiAnt (letters A P R L / S I A P / S I R L, WL 90/190 [D]);
+click axial → dot moves; F4 through the six areas in RadiAnt order and back; Enter → axial alone, Enter → back;
+double-click coronal → alone, again → back; menu as RadiAnt + "2 × 2 with 3D" (Telerad) → MIP 10 mm pane, VR → Angio,
+9 presets; GAP2_5 → warning, close → window, no errors; no console errors in the whole run.
+Part 2b: RadiAnt toolbar (reset, save, print, crosshair ▾, 3D rotate, roll, browse, pan, zoom, window, thickness
+MPR/MIP/MinIP/Avg + F2, measurements, settings, full screen) and the line behaviour (drag rotates, centre moves).
+
+## Card 6.1 (part 2b) — 3D MPR toolbar: reset, axes, browse / pan / zoom / window, thickness MPR·MIP·MinIP·Avg (done, FR-VW-039), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay (3D MPR window):
+- Toolbar and tooltips: Reset scene (Ctrl+R), Save ▾ (Save image Ctrl+E · Save all images Shift+E │ Copy to clipboard
+  Ctrl+C · Copy all to clipboard Shift+C), Print ▾ (Print Ctrl+P · Print all Ctrl+Shift+P) │ Layout ▾, crosshair ▾ (Axes
+  F3 · Auto centering ▸ · Center all Ctrl+F3 │ Synchronize with ▸) │ 3D rotate (R), Roll (T), Browse (B), Pan (M), Zoom (Z ▾
+  Fill viewport Ctrl+0), Adjust window (W ▾ Default 0 · 1 · CT Abdomen 2 … Stroke 8 │ Negative F11 │ Custom window
+  Ctrl+F11 │ Synchronize window settings), Thickness (H ▾ MPR · MIP · MinIP · Avg │ Next mode F2) │ Measurements and tools ▾
+  (Length · Ellipse E · Rectangle U · Closed polygon G · Open polygon O · Angle A · Arrow Y) │ Settings (✓ CPU │
+  Progressive rendering ▸) … Full screen mode. Mouse glyphs as the main toolbar.
+- F2 on the active pane: MPR → MIP 10.0mm → MinIP 10.0mm → Avg 10.0mm → MPR; other panes keep "MPR"; the slab shows as
+  dashed lines (in the plane's colour) in the other panes; window unchanged (MinIP stays 90 / 190 [D] — the card's
+  "CT Lungs once" is not RadiAnt).
+- Thickness (H) drag: +60 px 10.0 → 12.7 mm, −200 px → 3.6 mm (a tenth of the 0.457 mm pixel per screen pixel), down to
+  nothing → "MPR", up 100 px from there → "MinIP 4.6mm" (the last projection).
+- A window drag changes all three panes (WW 190 → 240 for 100 px). F3 hides / shows the lines. Ctrl+R → MPR, 90 / 190.
+
+Telerad: the toolbar in RadiAnt's order with Reset scene, Layout ▾, Axes (F3; replaces "Link views"), Browse, Pan, Zoom
+(▾ Fill viewport Ctrl+0), Adjust window (▾ Default 0, Full dynamic 1, the CT presets 2–8, Negative F11; the preset chips
+are gone), Thickness (▾ + F2 + H drag, rules in mprThickness.ts) and Full screen mode; keys B M Z W H, 0–9, F11, F2, F3,
+Ctrl+R (does not reload the browser), Ctrl+0 while the window has the focus. Left button = the chosen tool, middle =
+window, right = zoom, Shift+left = pan, Ctrl+left = window; the crosshair lines stay grabbable with any tool; wheel down =
+next slice, Ctrl+wheel zooms; window changes reach all three panes.
+
+Browser (P04 Liver_Delay): F2 labels exactly RadiAnt's, other panes "MPR", window unchanged; dashed slab lines in the
+axial and coronal panes; H drag MIP 10.0 → 12.7 → 3.6 → MPR → 4.6 as RadiAnt; middle drag → all three panes; 7 → CT
+Lungs −400 / 1500 on all panes, 0 → 90 / 190 [D]; Window ▾ as RadiAnt (Default 0, Full dynamic 1, CT Abdomen 2 … Stroke
+8, Negative F11); F3 off / on; Ctrl+R → all MPR, 90 / 190 [D]; real Ctrl+R in Chrome: no page reload, scene reset;
+wheel down on axial moves the axial line down in the sagittal pane; no console errors.
+
+Not yet (part 2c): 3D rotate / Roll / dragging a line rotates it (oblique), Save ▾, Print ▾, Measurements ▾, Settings,
+Auto centering, Center all, Synchronize with, Custom window, Synchronize window settings. Telerad's window drag is faster
+than RadiAnt's (Cornerstone's default sensitivity).
+
+## Card 6.1 (part 2c) — Oblique MPR: line drag turns, 3D rotate (R), Roll (T) (done, FR-VW-040), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay (3D MPR window, default layout, sagittal pane 400 × 282):
+- Dragging the crossing (+50, +40 px) moves both lines: the coronal line backwards, the axial line down.
+- Dragging the axial (yellow) line far from the centre (x 60) or near it (x 160) down by 52 px turns both lines round
+  the centre (about 20° at 140 px from it, more when nearer); the axial and coronal panes become oblique cuts.
+- 3D rotate (R): a drag of 80 px to the right in the sagittal pane turned the sagittal and coronal planes round the
+  head–foot axis (the axial pane's sagittal line 90° → 77.3°; 160 px → 64.5°: one radian per 360 px); the axial image
+  stayed upright. 80 px down: the coronal pane's axial line 0° → −12.7°.
+- Roll (T): 80 px sideways at the top-left of the sagittal pane turned its view 45.5° (the angle swept round the pane
+  centre); letters became AS / IA / SP; the other panes did not change.
+- Ctrl+R resets everything.
+
+Telerad: `RadiantCrosshairsTool` (a Cornerstone CrosshairsTool whose grab near one line turns instead of shifting,
+and whose crossing — inside Cornerstone's gap — moves both lines); 3D rotate (R) turns the plane cameras round the
+crosshair centre (`mprRotate.ts`, rate and signs measured on RadiAnt); Roll (T) is Cornerstone's PlanarRotateTool;
+orientation letters combine axes with at least a quarter of the direction, largest first; 3D rotate and Roll buttons
+between Axes and Browse, keys R and T.
+
+Browser (P04 Liver_Delay): line drag at x 60 down 52 px → yellow line ≈ 20° rising to the right, pink tilted the same
+way as RadiAnt; crossing drag → both lines moved (+50, +40); 3D rotate 80 px right → axial pane's sagittal line 77.3°
+(RadiAnt 77.3°), 80 px down → coronal pane's axial line −12.7° (RadiAnt −12.7°); Roll 80 px → 41.5° (the angle swept
+round Telerad's pane centre) with letters SA / IP / AI / PS; Ctrl+R → S I A P; no console errors.
+Still not done (later): Save ▾, Print ▾, Measurements ▾, Settings, Auto centering, Center all, Synchronize with,
+Custom window; reference lines in the main viewer and pop-out (card 6.5).
