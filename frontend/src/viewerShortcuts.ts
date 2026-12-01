@@ -97,6 +97,7 @@ export type ShortcutId =
   | 'help.shortcuts'
   // Annotations ▾
   | 'annot.toggle'
+  | 'annot.crossRef'
   | 'annot.hidePatient'
   | 'annot.hideMeasurements'
   | 'annot.dicomTags'
@@ -217,6 +218,7 @@ export const VIEWER_SHORTCUTS: readonly Shortcut[] = [
   { id: 'panel.close', label: 'Close active panel', combos: [k('F4', ctrl)], group: 'Images and series' },
   { id: 'panel.closeAll', label: 'Close all panels', combos: [k('F4', { shift: true })], group: 'Images and series' },
   { id: 'annot.toggle', label: 'Annotations', combos: [k('F12')], group: 'Annotations' },
+  { id: 'annot.crossRef', label: 'Cross reference lines', combos: [k('F12', ctrl)], group: 'Annotations' },
   { id: 'annot.hidePatient', label: 'Hide patient data', combos: [k('F12', { shift: true })], group: 'Annotations' },
   { id: 'annot.hideMeasurements', label: 'Hide measurements', combos: [k('F12', { alt: true })], group: 'Annotations' },
   // Ubuntu desktops open a terminal on Ctrl+Alt+T before the browser sees it: the menu entry works there.
@@ -255,14 +257,14 @@ export const BROWSE_MENU: readonly (ShortcutId | '-')[] = [
 /** Commands the viewer page handles (not a single pane). */
 export const PAGE_COMMANDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>([
   'file.worklist', 'file.export', 'view.fullscreen',
-  'annot.toggle', 'annot.hidePatient', 'annot.hideMeasurements', 'annot.dicomTags',
+  'annot.toggle', 'annot.crossRef', 'annot.hidePatient', 'annot.hideMeasurements', 'annot.dicomTags',
   'measure.timeIntensity', 'panel.openMultiple', 'panel.splitSeries', 'mpr.coronal', 'mpr.sagittal', 'mpr.axial', 'panel.close', 'panel.closeAll',
   'view.seriesBar', 'view.toolbar', 'view.distractionFree',
 ])
 
 /** RadiAnt Annotations ▾ (Cross reference lines and Hide DICOM overlay come with their own cards). */
 export const ANNOTATIONS_MENU: readonly (ShortcutId | '-')[] = [
-  'annot.toggle', 'annot.hidePatient', 'annot.hideMeasurements', '-', 'annot.dicomTags',
+  'annot.toggle', 'annot.crossRef', 'annot.hidePatient', 'annot.hideMeasurements', '-', 'annot.dicomTags',
 ]
 
 export const ZOOM_MENU: readonly (ShortcutId | '-')[] = [

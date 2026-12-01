@@ -617,3 +617,29 @@ way as RadiAnt; crossing drag → both lines moved (+50, +40); 3D rotate 80 px r
 round Telerad's pane centre) with letters SA / IP / AI / PS; Ctrl+R → S I A P; no console errors.
 Still not done (later): Save ▾, Print ▾, Measurements ▾, Settings, Auto centering, Center all, Synchronize with,
 Custom window; reference lines in the main viewer and pop-out (card 6.5).
+
+## Card 6.5 / Annotations — Cross reference lines (Ctrl+F12) in the main viewer (done, FR-VW-041), 2026-12-01
+
+Card 6.5 asked for the 3D MPR window's planes as lines in the main viewer. RadiAnt 2026.1 does not draw them (P04
+Liver_Delay in the main panel and in an open 3D MPR window, Cross reference lines on: no lines in the main panel),
+so that part is skipped (RadiAnt over the card). Its windows are ordinary desktop windows, so "pop out" has no
+RadiAnt counterpart either.
+
+What RadiAnt does have, and Telerad lacked: Annotations ▾ ✓ Cross reference lines (Ctrl+F12), on by default.
+RadiAnt 2026.1, P04:
+- Liver_Delay | Topogram: with the axial active (121/239) a dark-yellow line (#ceb606) on the Topogram, slightly
+  tilted, only as wide as the axial field of view; at 1/239 none (above the Topogram). With the Topogram active a line
+  across the axial. Only the active panel's image is drawn.
+- Ctrl+F12 hides / shows them.
+- Liver_Delay | Liver_Delay reformatted coronal (Ctrl+Alt+1): coronal active → line across the axial; axial active →
+  line on the coronal, as wide as the axial image.
+
+Telerad: `crossRef.ts` (image rectangle × plane), `CrossRefLine` / `useCrossRef` in both panel kinds (stack and
+in-panel reformat): each panel reports its current plane, the page hands the active panel's plane to the others,
+which draw the segment (same frame of reference, else same study; parallel → none). Annotations ▾ gets ✓ Cross
+reference lines Ctrl+F12 (kept per browser, on by default).
+
+Browser (P04): Liver_Delay 2/239 → line above the Topogram (as RadiAnt at 1/239); 121/239 → line on the Topogram x 164
+– 623 (axial width), slightly tilted; Topogram active → line across the axial; Ctrl+F12 off / on; axial | coronal
+reformat both ways, the coronal's line as wide as the axial image; menu ✓ Cross reference lines Ctrl+F12; no console
+errors. (RadiAnt's Annotations ▾ also has Hide DICOM overlay Ctrl+Shift+F12 — not in Telerad yet.)

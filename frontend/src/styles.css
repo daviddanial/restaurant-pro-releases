@@ -3172,3 +3172,6 @@ body.telerad-distraction-free .topbar { display: none; }
 .mpr-toolbar .tb-btn { color: #cbd5e1; }
 .mpr-tb-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: #334155; }
 .mpr-root.mpr-tool-thickness .mpr-pane:not(.mpr-fourth) .viewport { cursor: ns-resize; }
+
+/* RadiAnt cross reference lines (Ctrl+F12): the active panel's image where it cuts this panel. */
+.cross-ref-line { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: visible; }
