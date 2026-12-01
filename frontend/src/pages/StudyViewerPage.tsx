@@ -1508,6 +1508,8 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 imageOrientationPatient: i.imageOrientationPatient,
               }))}
               modality={series.modality || d.study.modality}
+              title={winTitle}
+              onPrint={(canvas) => setPrintVr({ study: d.study, tiles: [{ label: winTitle, canvas }] })}
             />
             )}
           </MprWindow>
