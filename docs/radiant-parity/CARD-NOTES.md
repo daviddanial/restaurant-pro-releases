@@ -684,3 +684,24 @@ per step, as Ctrl+wheel in the panels). In RadiAnt 2026.1 under Wine the wheel c
 with Ctrl; the same wheel events scrolled the main window 1 → 6), possibly because Wine does not pass wheel events to
 its OpenGL view — so the wheel follows the card. Browser: two steps up zoom in, two down back; a real Ctrl+R in
 Chrome resets the 3D view (−19.1° → 0.0°) without reloading the page. "Removes cuts" comes with card 8.5.
+
+## Card 8.5 — 3D VR Scalpel (done, FR-VW-042), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay (3D VR window):
+- S, then a drag draws a closed area: green, translucent, bright green edge. A bar at the bottom centre: Cut inside
+  (Del) · Cut outside (Enter) · Clear area (Esc).
+- Del → a hole exactly the area; from the side (3) a tunnel through the whole depth. Enter → only the part inside the
+  area remains. Esc → the area goes, nothing cut.
+- Scalpel ▾: Restore volume Ctrl+Alt+0 (grey without cuts) │ Undo Ctrl+Z · Redo Ctrl+Y · Clear history Ctrl+Shift+Alt+Z.
+- Ctrl+R shows the whole volume; it is a step of the history: Ctrl+Z after it brings the cut back, Ctrl+Y restores again.
+
+Telerad (`vrScalpel.ts`, `VrViewer`): same drawing, bar, keys and menu. The first cut makes this window's own copy of
+the volume (the main viewer and MPR windows stay whole); a cut sets the voxels whose view position falls inside /
+outside the area to the volume's lowest value, through the whole depth (parallel projection). New cuts are applied on
+top; Undo rebuilds from the original; with no cuts left the original is shown again and the copy dropped. Reset
+scene and Restore volume are history steps, as RadiAnt.
+
+Browser (P04 Liver_Delay): area and bar as RadiAnt; Del → hole matching the drawn outline, side view → tunnel
+through the whole depth; Ctrl+Z → whole; Enter → only the area's part (as RadiAnt); Ctrl+R → whole at 0.0°; Ctrl+Z →
+the cut back, Ctrl+Y; cut shown with MIP B/W too; Esc clears the area; no console errors. Found and fixed: dropping
+the copy left its slice images cached ("imageId already in cache" on the next cut).
