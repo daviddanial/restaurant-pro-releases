@@ -30,7 +30,8 @@ import {
   positionAlongNormal,
   sliceNormalFromOrientation,
 } from '../spatialSync'
-import { fullDynamicWindow, loadUserPresets, presetForKey, resolvePresets } from '../wlPresets'
+import { fullDynamicWindow, presetForKey, resolvePresets } from '../wlPresets'
+import { PRESETS_EVENT, hospitalPresetsFor, loadHospitalPresets, personalPresets, syncPersonal } from '../wlPresetStore'
 import { DEFAULT_MPR_LAYOUT, MPR_LAYOUTS, PANE_COLORS, mprGrid, mprWindowText, nextMprLayout, paneArea, type MprLayout, type MprPane } from '../mprLayout'
 import { orientationLetters } from '../reformat'
 import { RadiantCrosshairsTool } from '../cornerstone/radiantCrosshairsTool'
@@ -58,6 +59,8 @@ type Props = {
   linkViews?: boolean
   /** The window title (Save image file names follow it, as RadiAnt). */
   title?: string
+  /** Telerad study id: the presets of the study's hospital (card 5.5). */
+  studyId?: string
   /** Print (Ctrl+P) / Print all (Ctrl+Shift+P): Telerad's print preview with the image. */
   onPrint?: (canvas: HTMLCanvasElement) => void
 }
@@ -140,6 +143,7 @@ export function MprViewer({
   linkViews: initialLinkViews = true,
   title = '3D MPR',
   onPrint,
+  studyId,
 }: Props) {
   // "Link views" lives in this view's own toolbar (the MPR window), not in the main viewer's.
   const [linkViews, setLinkViews] = useState(initialLinkViews)
@@ -1028,7 +1032,17 @@ export function MprViewer({
     { kind: 'item', id: 'mpr-maximize', label: 'Maximize viewport', shortcut: 'Enter', checked: Boolean(maximized), onSelect: () => setMaximized((m) => (m ? null : active)) },
   ]
 
-  const windowPresets = useMemo(() => resolvePresets(modality, loadUserPresets()), [modality])
+  // Window presets: RadiAnt's, the study's hospital's and the user's own (card 5.5).
+  const [presetTick, setPresetTick] = useState(0)
+  useEffect(() => {
+    const on = () => setPresetTick((n) => n + 1)
+    window.addEventListener(PRESETS_EVENT, on)
+    void syncPersonal()
+    void loadHospitalPresets(studyId)
+    return () => window.removeEventListener(PRESETS_EVENT, on)
+  }, [studyId])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- presetTick: the store changed
+  const windowPresets = useMemo(() => resolvePresets(modality, personalPresets(), hospitalPresetsFor(studyId)), [modality, studyId, presetTick])
   const windowMenu = (): MenuEntry[] => [
     { kind: 'item', id: 'mpr-wl-default', label: 'Default window', shortcut: '0', onSelect: defaultWindow },
     { kind: 'item', id: 'mpr-wl-full', label: 'Full dynamic', shortcut: '1', onSelect: fullDynamic },

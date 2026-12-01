@@ -2916,6 +2916,18 @@ a.btn-report:focus-visible {
 .cw-error { margin: 0; color: #fca5a5; }
 .cw-presets { border: 1px solid #334155; border-radius: 8px; padding: 0.5rem 0.65rem; display: grid; gap: 0.45rem; }
 .cw-presets legend { padding: 0 0.3rem; color: #94a3b8; }
+/* Card 5.5: the study's hospital presets, read-only in Custom window → Presets. */
+.cw-hospital { border-top: 1px solid #334155; padding-top: 0.45rem; display: grid; gap: 0.3rem; font-size: 0.8125rem; }
+.cw-hospital-title { color: #cbd5e1; }
+.cw-hospital ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.cw-hospital-item { width: 100%; text-align: left; background: none; border: 0; color: #e2e8f0; padding: 2px 4px; border-radius: 4px; cursor: pointer; font: inherit; }
+.cw-hospital-item:hover { background: rgba(148, 163, 184, 0.15); }
+.cw-hospital-key { display: inline-block; min-width: 1.2em; margin-right: 0.35em; color: #5eead4; font-weight: 600; }
+/* Admin: a hospital's window presets. */
+.preset-editor table { width: 100%; border-collapse: collapse; margin: 0.5rem 0; }
+.preset-editor th, .preset-editor td { padding: 0.25rem 0.35rem; text-align: left; }
+.preset-editor input, .preset-editor select { width: 100%; }
+.preset-editor .preset-editor-actions { display: flex; gap: 0.5rem; justify-content: flex-end; align-items: center; }
 .cw-presets .cw-row input { flex: 1; }
 .cw-actions { display: flex; gap: 0.5rem; align-items: center; }
 .cw-spacer { flex: 1; }

@@ -1510,6 +1510,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
               modality={series.modality || d.study.modality}
               title={winTitle}
               onPrint={(canvas) => setPrintVr({ study: d.study, tiles: [{ label: winTitle, canvas }] })}
+              studyId={d.study.id}
             />
             )}
           </MprWindow>

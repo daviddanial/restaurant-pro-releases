@@ -22,6 +22,8 @@ export type WindowPreset = WindowValues & {
   builtin: boolean
   /** Show "[name]" in the HUD (RadiAnt does for CT names and user presets, not for MR's [a/b] windows). */
   showLabel: boolean
+  /** Where it comes from (card 5.5): RadiAnt's list, the study's hospital, or the user's own. */
+  source?: 'builtin' | 'hospital' | 'user'
 }
 
 export type UserPreset = WindowValues & {
@@ -62,21 +64,29 @@ export function presetModality(modality?: string | null): string {
 export const PRESET_KEYS = [2, 3, 4, 5, 6, 7, 8, 9] as const
 
 /**
- * The menu list for one modality: built-ins, with user presets taking the key of a built-in they
- * share, in key order; user presets without a key at the end.
+ * The menu list for one modality: built-ins, the study's hospital presets and the user's own (card 5.5). On the same
+ * number key the user's own wins, then the hospital's, then the built-in; in key order; presets without a key at the
+ * end (the hospital's, then the user's).
  */
-export function resolvePresets(modality: string | null | undefined, user: UserPreset[]): WindowPreset[] {
+export function resolvePresets(modality: string | null | undefined, user: UserPreset[], hospital: UserPreset[] = []): WindowPreset[] {
   const group = presetModality(modality)
   const mine = user.filter((u) => u.modality === group)
   const userKeys = new Set(mine.map((u) => u.key).filter((k): k is number => k != null))
+  const ours = hospital.filter((h) => h.modality === group)
+  const hospitalKept = ours.filter((h) => h.key == null || !userKeys.has(h.key))
+  const takenKeys = new Set([...userKeys, ...hospitalKept.map((h) => h.key).filter((k): k is number => k != null)])
   const builtins: WindowPreset[] = (BUILTINS[group] || [])
-    .filter((b) => b.key == null || !userKeys.has(b.key))
-    .map((b) => ({ ...b, id: `builtin:${group}:${b.name}`, builtin: true }))
-  const users: WindowPreset[] = mine.map((u) => ({
-    id: u.id, name: u.name, center: u.center, width: u.width, key: u.key, builtin: false, showLabel: true,
+    .filter((b) => b.key == null || !takenKeys.has(b.key))
+    .map((b) => ({ ...b, id: `builtin:${group}:${b.name}`, builtin: true, source: 'builtin' as const }))
+  const fromHospital: WindowPreset[] = hospitalKept.map((h) => ({
+    id: `hospital:${h.id}`, name: h.name, center: h.center, width: h.width, key: h.key, builtin: false, showLabel: true, source: 'hospital' as const,
   }))
-  const keyed = [...builtins, ...users].filter((p) => p.key != null).sort((a, b) => a.key! - b.key!)
-  const unkeyed = users.filter((p) => p.key == null).sort((a, b) => a.name.localeCompare(b.name))
+  const users: WindowPreset[] = mine.map((u) => ({
+    id: u.id, name: u.name, center: u.center, width: u.width, key: u.key, builtin: false, showLabel: true, source: 'user' as const,
+  }))
+  const keyed = [...builtins, ...fromHospital, ...users].filter((p) => p.key != null).sort((a, b) => a.key! - b.key!)
+  const byName = (a: WindowPreset, b: WindowPreset) => a.name.localeCompare(b.name)
+  const unkeyed = [...fromHospital.filter((p) => p.key == null).sort(byName), ...users.filter((p) => p.key == null).sort(byName)]
   return [...keyed, ...unkeyed]
 }
 
@@ -163,6 +173,6 @@ export function deleteUserPreset(list: UserPreset[], id: string): UserPreset[] {
 }
 
 /** Chip list for views that still show preset buttons (MPR): RadiAnt presets + this browser's user presets. */
-export function presetsForModality(modality?: string | null): { label: string; center: number; width: number }[] {
-  return resolvePresets(modality, loadUserPresets()).map((p) => ({ label: p.name, center: p.center, width: p.width }))
+export function presetsForModality(modality?: string | null, hospital: UserPreset[] = []): { label: string; center: number; width: number }[] {
+  return resolvePresets(modality, loadUserPresets(), hospital).map((p) => ({ label: p.name, center: p.center, width: p.width }))
 }
