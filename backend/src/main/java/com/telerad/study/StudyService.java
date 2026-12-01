@@ -273,10 +273,14 @@ public class StudyService {
                             i.getCineRate(), i.getFrameTime(),
                             parseDoubles(i.getImagePositionPatient()),
                             parseDoubles(i.getImageOrientationPatient()),
-                            i.getTransferSyntaxUid()))
+                            i.getTransferSyntaxUid(),
+                            i.getFrameOfReferenceUid(), parseDoubles(i.getPixelSpacing()), i.getSliceThickness(),
+                            i.getSliceLocation(), i.getAcquisitionTime(), i.getContentTime(),
+                            i.getTriggerTime(), i.getTemporalPositionIdentifier()))
                     .toList();
             seriesDtos.add(new SeriesDto(ser.getId(), ser.getSeriesInstanceUid(), ser.getModality(),
-                    ser.getSeriesNumber(), ser.getSeriesDescription(), ser.getInstanceCount(), instances));
+                    ser.getSeriesNumber(), ser.getSeriesDescription(), ser.getInstanceCount(), instances,
+                    ser.getSeriesTime(), ser.getContrastBolusAgent()));
         }
         Report report = reportRepository.findByStudyId(s.getId()).orElse(null);
         ReportSummary reportSummary = report == null ? null : new ReportSummary(
@@ -330,13 +334,17 @@ public class StudyService {
     ) {}
 
     public record SeriesDto(UUID id, String seriesInstanceUid, String modality, Integer seriesNumber,
-                            String seriesDescription, int instanceCount, List<InstanceDto> instances) {}
+                            String seriesDescription, int instanceCount, List<InstanceDto> instances,
+                            String seriesTime, String contrastBolusAgent) {}
 
     public record InstanceDto(UUID id, String sopInstanceUid, Integer instanceNumber,
                               Integer rows, Integer columns, int numberOfFrames,
                               Double cineRate, Double frameTime,
                               double[] imagePositionPatient, double[] imageOrientationPatient,
-                              String transferSyntaxUid) {}
+                              String transferSyntaxUid,
+                              String frameOfReferenceUid, double[] pixelSpacing, Double sliceThickness,
+                              Double sliceLocation, String acquisitionTime, String contentTime,
+                              Double triggerTime, Integer temporalPositionIdentifier) {}
 
     public record ReportSummary(UUID id, com.telerad.common.ReportStatus status, String findings,
                                 String impression, boolean critical, Instant signedAt, boolean hasPdf) {}

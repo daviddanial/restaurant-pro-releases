@@ -64,6 +64,39 @@ public class Instance {
     @Column(name = "gzip_storage_key", length = 512)
     private String gzipStorageKey;
 
+    // Tags the viewer needs before an image is loaded (copies on other slices, phase order, sync).
+    @Column(name = "frame_of_reference_uid", length = 128)
+    private String frameOfReferenceUid;
+
+    /** Row / column spacing in mm, encoded "0.8,0.8". */
+    @Column(name = "pixel_spacing", length = 64)
+    private String pixelSpacing;
+
+    @Column(name = "slice_thickness")
+    private Double sliceThickness;
+
+    @Column(name = "slice_location")
+    private Double sliceLocation;
+
+    /** DICOM TM, as in the file (e.g. "111846.123"). */
+    @Column(name = "acquisition_time", length = 16)
+    private String acquisitionTime;
+
+    @Column(name = "content_time", length = 16)
+    private String contentTime;
+
+    /** ms (cardiac / dynamic series). */
+    @Column(name = "trigger_time")
+    private Double triggerTime;
+
+    @Column(name = "temporal_position_identifier")
+    private Integer temporalPositionIdentifier;
+
+    /** True once the tags above were read (at ingest, or by the backfill for older images). */
+    @Column(name = "tags_checked", nullable = false)
+    @Builder.Default
+    private boolean tagsChecked = false;
+
     /** True once the real transfer syntax was read and the gzip copy made or skipped. */
     @Column(name = "encodings_checked", nullable = false)
     @Builder.Default

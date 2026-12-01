@@ -36,6 +36,23 @@ public class StudyAnnotationController {
         }
     }
 
+    /** Saves and deletes in one request (one transaction, at most 2000, one audit event). */
+    @PostMapping("/measurements/batch")
+    @PreAuthorize("hasAnyRole('RADIOLOGIST','ADMIN')")
+    public StudyAnnotationService.BatchResult batch(@PathVariable UUID studyId,
+                                                    @RequestBody StudyAnnotationService.BatchRequest request) {
+        return service.batch(studyId, request);
+    }
+
+    /** Delete a group of copies (?groupId=) or every measurement of a series (?seriesInstanceUid=). */
+    @DeleteMapping("/measurements")
+    @PreAuthorize("hasAnyRole('RADIOLOGIST','ADMIN')")
+    public java.util.Map<String, Object> deleteWhere(@PathVariable UUID studyId,
+                                                     @RequestParam(required = false) String groupId,
+                                                     @RequestParam(required = false) String seriesInstanceUid) {
+        return service.deleteWhere(studyId, groupId, seriesInstanceUid);
+    }
+
     @DeleteMapping("/measurements/{measurementId}")
     @PreAuthorize("hasAnyRole('RADIOLOGIST','ADMIN')")
     public ResponseEntity<Void> deleteMeasurement(@PathVariable UUID studyId, @PathVariable UUID measurementId) {

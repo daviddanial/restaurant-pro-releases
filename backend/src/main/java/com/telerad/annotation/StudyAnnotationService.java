@@ -45,12 +45,36 @@ public class StudyAnnotationService {
     private final AuditService auditService;
 
     public record MeasurementRequest(String seriesInstanceUid, String sopInstanceUid, Integer frameNumber,
-                                     String toolName, String data, String summary, String location) {}
+                                     String toolName, String data, String summary, String location,
+                                     /** Copies made together share it; when absent it is read from the data JSON (metadata.groupId). */
+                                     String groupId) {
+        public MeasurementRequest(String seriesInstanceUid, String sopInstanceUid, Integer frameNumber,
+                                  String toolName, String data, String summary, String location) {
+            this(seriesInstanceUid, sopInstanceUid, frameNumber, toolName, data, summary, location, null);
+        }
+    }
 
     public record MeasurementDto(UUID id, String seriesInstanceUid, String sopInstanceUid, int frameNumber,
                                  String toolName, String data, String summary, String location,
                                  UUID createdBy, String createdByName, boolean mine,
-                                 Instant createdAt, Instant updatedAt) {}
+                                 Instant createdAt, Instant updatedAt, String groupId) {}
+
+    /** One measurement of a batch: the viewer's annotation UID and what a single save sends. */
+    public record BatchUpsert(UUID id, String seriesInstanceUid, String sopInstanceUid, Integer frameNumber,
+                              String toolName, String data, String summary, String location, String groupId) {
+        MeasurementRequest request() {
+            return new MeasurementRequest(seriesInstanceUid, sopInstanceUid, frameNumber, toolName, data, summary, location, groupId);
+        }
+    }
+
+    /** Saves and deletes in one request (e.g. 239 copies of "Duplicate in all images"). */
+    public record BatchRequest(List<BatchUpsert> upserts, List<UUID> deletes) {}
+
+    public record BatchResult(List<MeasurementDto> saved, int deleted) {}
+
+    /** Most measurements one batch may hold (saves + deletes). */
+    static final int MAX_BATCH = 2000;
+    private static final Pattern GROUP_IN_DATA = Pattern.compile("\"groupId\"\\s*:\\s*\"([A-Za-z0-9-]{1,64})\"");
 
     public record KeyImageRequest(String seriesInstanceUid, String sopInstanceUid, Integer frameNumber,
                                   Double windowCenter, Double windowWidth, String location, String snapshotDataUrl) {}
@@ -104,6 +128,7 @@ public class StudyAnnotationService {
         m.setDataJson(req.data());
         m.setSummary(clip(req.summary(), 500));
         m.setLocation(clip(req.location(), 255));
+        m.setGroupId(groupOf(req));
         m.setUpdatedAt(now);
         measurementRepository.save(m);
         auditService.record(study.getTenantId(), user.getId(), action, "StudyMeasurement", measurementId.toString(),
@@ -124,6 +149,124 @@ public class StudyAnnotationService {
         measurementRepository.delete(m);
         auditService.record(study.getTenantId(), user.getId(), "MEASUREMENT_DELETE", "StudyMeasurement",
                 measurementId.toString(), "study=" + studyId + (m.getSummary() != null ? " " + m.getSummary() : ""), null);
+    }
+
+    /**
+     * Saves and deletes in one transaction (all or nothing) with one audit event — the same rules as one at a time:
+     * radiologists and admins only; a measurement already saved can be changed or deleted by its author or an admin.
+     */
+    @Transactional
+    public BatchResult batch(UUID studyId, BatchRequest req) {
+        UserPrincipal user = UserPrincipal.current();
+        Study study = requireViewableStudy(studyId, user);
+        requireEditorRole(user);
+        List<BatchUpsert> upserts = req == null || req.upserts() == null ? List.of() : req.upserts();
+        List<UUID> deletes = req == null || req.deletes() == null ? List.of() : req.deletes();
+        if (upserts.size() + deletes.size() == 0) return new BatchResult(List.of(), 0);
+        if (upserts.size() + deletes.size() > MAX_BATCH) throw bad("At most " + MAX_BATCH + " measurements per batch");
+        Set<UUID> upsertIds = new HashSet<>();
+        for (BatchUpsert u : upserts) {
+            if (u == null || u.id() == null) throw bad("Missing measurement id");
+            if (!upsertIds.add(u.id())) throw bad("Measurement " + u.id() + " twice in one batch");
+            validate(u.request());
+        }
+        for (UUID id : deletes) {
+            if (id == null) throw bad("Missing measurement id");
+            if (upsertIds.contains(id)) throw bad("Measurement " + id + " both saved and deleted");
+        }
+        Set<UUID> all = new HashSet<>(upsertIds);
+        all.addAll(deletes);
+        Map<UUID, StudyMeasurement> existing = new HashMap<>();
+        for (StudyMeasurement m : measurementRepository.findAllById(all)) existing.put(m.getId(), m);
+
+        Instant now = Instant.now();
+        List<StudyMeasurement> toSave = new ArrayList<>(upserts.size());
+        int added = 0;
+        int updated = 0;
+        Set<String> groups = new TreeSet<>();
+        for (BatchUpsert u : upserts) {
+            MeasurementRequest r = u.request();
+            StudyMeasurement m = existing.get(u.id());
+            if (m != null) {
+                if (!m.getStudyId().equals(studyId)) throw new ResponseStatusException(HttpStatus.CONFLICT, "Measurement belongs to another study");
+                requireOwnerOrAdmin(m.getCreatedBy(), user);
+                updated++;
+            } else {
+                m = StudyMeasurement.builder()
+                        .id(u.id()).studyId(studyId).tenantId(study.getTenantId())
+                        .createdBy(user.getId()).createdAt(now)
+                        .build();
+                added++;
+            }
+            m.setSeriesInstanceUid(r.seriesInstanceUid().trim());
+            m.setSopInstanceUid(r.sopInstanceUid().trim());
+            m.setFrameNumber(frame(r.frameNumber()));
+            m.setToolName(r.toolName());
+            m.setDataJson(r.data());
+            m.setSummary(clip(r.summary(), 500));
+            m.setLocation(clip(r.location(), 255));
+            m.setGroupId(groupOf(r));
+            if (m.getGroupId() != null) groups.add(m.getGroupId());
+            m.setUpdatedAt(now);
+            toSave.add(m);
+        }
+        List<StudyMeasurement> toDelete = new ArrayList<>();
+        for (UUID id : deletes) {
+            StudyMeasurement m = existing.get(id);
+            if (m == null) continue; // never saved (e.g. cancelled draw): nothing to do
+            if (!m.getStudyId().equals(studyId)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            requireOwnerOrAdmin(m.getCreatedBy(), user);
+            toDelete.add(m);
+        }
+        measurementRepository.saveAll(toSave);
+        measurementRepository.deleteAll(toDelete);
+        auditService.record(study.getTenantId(), user.getId(), "MEASUREMENT_BATCH", "StudyMeasurement",
+                groups.size() == 1 ? groups.iterator().next() : null,
+                "study=" + studyId + " added=" + added + " updated=" + updated + " deleted=" + toDelete.size()
+                        + (groups.isEmpty() ? "" : " groups=" + String.join(",", groups)), null);
+        Map<UUID, String> names = names(toSave.stream().map(StudyMeasurement::getCreatedBy).toList());
+        return new BatchResult(toSave.stream().map(m -> toDto(m, user, names)).toList(), toDelete.size());
+    }
+
+    /**
+     * Delete a whole group (copies made together) or every measurement of a series in one request. Others' measurements
+     * stay unless the caller is an admin (same rule as one at a time); the result says how many went.
+     */
+    @Transactional
+    public Map<String, Object> deleteWhere(UUID studyId, String groupId, String seriesInstanceUid) {
+        UserPrincipal user = UserPrincipal.current();
+        Study study = requireViewableStudy(studyId, user);
+        requireEditorRole(user);
+        boolean byGroup = groupId != null && !groupId.isBlank();
+        boolean bySeries = seriesInstanceUid != null && !seriesInstanceUid.isBlank();
+        if (byGroup == bySeries) throw bad("Give either groupId or seriesInstanceUid");
+        List<StudyMeasurement> rows = byGroup
+                ? measurementRepository.findByStudyIdAndGroupId(studyId, groupId.trim())
+                : measurementRepository.findByStudyIdAndSeriesInstanceUid(studyId, seriesInstanceUid.trim());
+        boolean admin = user.getRole() == Role.ADMIN;
+        List<StudyMeasurement> mine = rows.stream().filter(m -> admin || m.getCreatedBy().equals(user.getId())).toList();
+        measurementRepository.deleteAll(mine);
+        auditService.record(study.getTenantId(), user.getId(), "MEASUREMENT_BATCH_DELETE", "StudyMeasurement",
+                byGroup ? groupId.trim() : null,
+                "study=" + studyId + (byGroup ? " group=" + groupId.trim() : " series=" + seriesInstanceUid.trim())
+                        + " deleted=" + mine.size() + " keptOthers=" + (rows.size() - mine.size()), null);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("deleted", mine.size());
+        out.put("keptOthers", rows.size() - mine.size());
+        return out;
+    }
+
+    /** The group of a measurement: sent with it, or kept inside its data (metadata.groupId) by older viewers. */
+    static String groupOf(MeasurementRequest req) {
+        String g = req.groupId();
+        if (g == null || g.isBlank()) {
+            Matcher m = GROUP_IN_DATA.matcher(req.data() == null ? "" : req.data());
+            g = m.find() ? m.group(1) : null;
+        }
+        if (g == null) return null;
+        g = g.trim();
+        if (!g.matches("[A-Za-z0-9-]{1,64}")) throw bad("Invalid groupId");
+        return g;
     }
 
     // ---------------------------------------------------------------- key images
@@ -308,7 +451,8 @@ public class StudyAnnotationService {
     private static MeasurementDto toDto(StudyMeasurement m, UserPrincipal user, Map<UUID, String> names) {
         return new MeasurementDto(m.getId(), m.getSeriesInstanceUid(), m.getSopInstanceUid(), m.getFrameNumber(),
                 m.getToolName(), m.getDataJson(), m.getSummary(), m.getLocation(), m.getCreatedBy(),
-                names.get(m.getCreatedBy()), m.getCreatedBy().equals(user.getId()), m.getCreatedAt(), m.getUpdatedAt());
+                names.get(m.getCreatedBy()), m.getCreatedBy().equals(user.getId()), m.getCreatedAt(), m.getUpdatedAt(),
+                m.getGroupId());
     }
 
     private static KeyImageDto toDto(StudyKeyImage k, UserPrincipal user, Map<UUID, String> names) {

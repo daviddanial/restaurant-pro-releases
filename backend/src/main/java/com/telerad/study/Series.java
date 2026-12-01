@@ -33,6 +33,13 @@ public class Series {
     @Column(name = "series_description", length = 512)
     private String seriesDescription;
 
+    /** DICOM TM of the series (RadiAnt orders phases by it). */
+    @Column(name = "series_time", length = 16)
+    private String seriesTime;
+
+    @Column(name = "contrast_bolus_agent", length = 255)
+    private String contrastBolusAgent;
+
     @Column(name = "instance_count", nullable = false)
     @Builder.Default
     private int instanceCount = 0;

@@ -15,6 +15,8 @@ export interface SavedMeasurement {
   mine: boolean
   createdAt: string
   updatedAt: string
+  /** Copies made together (Duplicate in all images) share it. */
+  groupId?: string | null
 }
 
 export interface KeyImage {
@@ -77,7 +79,7 @@ function inOrder<T>(key: string, run: () => Promise<T>): Promise<T> {
   return next
 }
 
-export function saveMeasurement(studyId: string, id: string, body: {
+export type MeasurementBody = {
   seriesInstanceUid: string
   sopInstanceUid: string
   frameNumber: number
@@ -85,25 +87,114 @@ export function saveMeasurement(studyId: string, id: string, body: {
   data: string
   summary: string | null
   location: string
-}): Promise<SavedMeasurement> {
-  return inOrder(`${studyId}/${id}`, async () => {
-    const saved = await api<SavedMeasurement>(`/api/studies/${studyId}/measurements/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(body),
-    })
-    const cache = measurementCache.get(studyId)
-    if (cache) (await cache).set(saved.id, saved)
-    return saved
-  })
+  groupId?: string | null
+}
+
+export function saveMeasurement(studyId: string, id: string, body: MeasurementBody): Promise<SavedMeasurement> {
+  return inOrder(`${studyId}/${id}`, () => queued(studyId, { kind: 'save', id, body }) as Promise<SavedMeasurement>)
 }
 
 export function deleteMeasurement(studyId: string, id: string): Promise<void> {
-  return inOrder(`${studyId}/${id}`, async () => {
-    // keepalive: a delete committed while the page unloads (Undo window closing) still completes.
-    await api(`/api/studies/${studyId}/measurements/${id}`, { method: 'DELETE', keepalive: true })
-    const cache = measurementCache.get(studyId)
-    if (cache) (await cache).delete(id)
+  return inOrder(`${studyId}/${id}`, () => queued(studyId, { kind: 'delete', id }) as Promise<void>)
+}
+
+// ------------------------------------------------------------------ batching (card "measurement batch")
+
+/**
+ * Saves and deletes that come together (Duplicate in all images: 239 copies at once; deleting many) go to the server
+ * in one request: each operation still waits for the previous one of the same measurement (above), then joins a short
+ * window; one operation alone uses the single-measurement request as before, several go in POST …/measurements/batch
+ * (one transaction on the server, at most BATCH_MAX per request).
+ */
+export const BATCH_WINDOW_MS = 25
+export const BATCH_MAX = 2000
+
+type Op = { kind: 'save'; id: string; body: MeasurementBody } | { kind: 'delete'; id: string }
+type Waiting = { op: Op; resolve: (v: unknown) => void; reject: (e: unknown) => void }
+const pending = new Map<string, Waiting[]>()
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function queued(studyId: string, op: Op): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const list = pending.get(studyId) ?? []
+    list.push({ op, resolve, reject })
+    pending.set(studyId, list)
+    if (!timers.has(studyId)) timers.set(studyId, setTimeout(() => { void flush(studyId) }, BATCH_WINDOW_MS))
   })
+}
+
+async function flush(studyId: string) {
+  timers.delete(studyId)
+  const list = pending.get(studyId) ?? []
+  pending.delete(studyId)
+  if (!list.length) return
+  if (list.length === 1) {
+    const w = list[0]
+    try { w.resolve(await sendOne(studyId, w.op)) } catch (e) { w.reject(e) }
+    return
+  }
+  for (let i = 0; i < list.length; i += BATCH_MAX) {
+    const part = list.slice(i, i + BATCH_MAX)
+    try {
+      const saved = await sendBatch(studyId, part.map((w) => w.op))
+      for (const w of part) w.resolve(w.op.kind === 'save' ? saved.get(w.op.id) : undefined)
+    } catch (e) {
+      for (const w of part) w.reject(e)
+    }
+  }
+}
+
+async function sendOne(studyId: string, op: Op): Promise<SavedMeasurement | undefined> {
+  const cache = measurementCache.get(studyId)
+  if (op.kind === 'save') {
+    const saved = await api<SavedMeasurement>(`/api/studies/${studyId}/measurements/${op.id}`, {
+      method: 'PUT',
+      body: JSON.stringify(op.body),
+    })
+    if (cache) (await cache).set(saved.id, saved)
+    return saved
+  }
+  // keepalive: a delete committed while the page unloads (Undo window closing) still completes.
+  await api(`/api/studies/${studyId}/measurements/${op.id}`, { method: 'DELETE', keepalive: true })
+  if (cache) (await cache).delete(op.id)
+  return undefined
+}
+
+/** The request body of a batch (exported for tests). */
+export function batchBody(ops: Op[]): { upserts: (MeasurementBody & { id: string })[]; deletes: string[] } {
+  return {
+    upserts: ops.flatMap((o) => (o.kind === 'save' ? [{ id: o.id, ...o.body }] : [])),
+    deletes: ops.flatMap((o) => (o.kind === 'delete' ? [o.id] : [])),
+  }
+}
+
+async function sendBatch(studyId: string, ops: Op[]): Promise<Map<string, SavedMeasurement>> {
+  const body = JSON.stringify(batchBody(ops))
+  // keepalive only fits small bodies (browsers allow 64 KB): a large delete batch is sent normally.
+  const res = await api<{ saved: SavedMeasurement[]; deleted: number }>(`/api/studies/${studyId}/measurements/batch`, {
+    method: 'POST',
+    body,
+    keepalive: body.length < 60_000,
+  })
+  const saved = new Map(res.saved.map((m) => [m.id, m]))
+  const cache = measurementCache.get(studyId)
+  if (cache) {
+    const map = await cache
+    for (const m of res.saved) map.set(m.id, m)
+    for (const o of ops) if (o.kind === 'delete') map.delete(o.id)
+  }
+  return saved
+}
+
+/** Delete a group of copies (Duplicate in all images) in one request. */
+export async function deleteMeasurementGroup(studyId: string, groupId: string): Promise<number> {
+  const r = await api<{ deleted: number }>(`/api/studies/${studyId}/measurements?groupId=${encodeURIComponent(groupId)}`, { method: 'DELETE' })
+  const cache = measurementCache.get(studyId)
+  if (cache) {
+    const map = await cache
+    for (const [id, m] of map) if (m.groupId === groupId) map.delete(id)
+  }
+  return r.deleted
 }
 
 /**
