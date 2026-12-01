@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gridLayout, gridOf, layoutClassName, layoutForCount, layoutGridStyle, pickGrid, slotCount, type ViewportSlot } from '../viewportLayout'
+import { gridLayout, gridOf, layoutClassName, layoutForCount, layoutGridStyle, panelSpan, pickGrid, rowCountsFor, rowsOf, slotCount, type ViewportSlot } from '../viewportLayout'
 
 const s = (id: string, seriesIdx: number): ViewportSlot => ({ id, seriesIdx, instanceIdx: 0 })
 
@@ -40,10 +40,28 @@ describe('Split screen picker (RadiAnt, card 7.1)', () => {
     expect(r2.activeId).toBe('b')
   })
 
-  it('more than 6 panels opened at once get the smallest grid that holds them', () => {
+  it('RadiAnt layout for n panels (F4, Ctrl+click, Split series; checked for 2–17, 20, 21, 25)', () => {
+    const seen: Record<number, string> = {
+      2: '2', 3: '3', 4: '2-2', 5: '3-2', 6: '3-3', 7: '4-3', 8: '4-4', 9: '5-4', 10: '4-4-2', 11: '4-4-3', 12: '4-4-4',
+      13: '5-5-3', 14: '5-5-4', 15: '5-5-5', 16: '6-6-4', 17: '6-6-5', 20: '7-7-6', 21: '6-6-6-3', 25: '7-7-7-4',
+    }
+    for (const [n, rows] of Object.entries(seen)) expect(rowCountsFor(Number(n)).join('-')).toBe(rows)
     expect(layoutForCount(6)).toBe('3x2')
-    expect(layoutForCount(7)).toBe('g3x3')
-    expect(layoutForCount(10)).toBe('g4x3')
-    expect(layoutForCount(25)).toBe('g5x5')
+    expect(layoutForCount(7)).toBe('r4-3')
+    expect(layoutForCount(8)).toBe('g4x2')
+    expect(layoutForCount(10)).toBe('r4-4-2')
+    expect(layoutForCount(25)).toBe('r7-7-7-4')
+    expect(slotCount('r7-7-7-4')).toBe(25)
+  })
+
+  it('a shorter row has wider panels: 4 + 4 + 2 → the last two span twice as much', () => {
+    expect(rowsOf('r4-4-2')).toEqual([4, 4, 2])
+    expect(layoutGridStyle('r4-4-2')).toEqual({ '--grid-cols': '4', '--grid-rows': '3' })
+    expect([0, 3, 4, 8, 9].map((i) => panelSpan('r4-4-2', i))).toEqual([1, 1, 1, 2, 2])
+    expect(layoutGridStyle('r7-7-7-4')).toEqual({ '--grid-cols': '28', '--grid-rows': '4' })
+    expect(panelSpan('r7-7-7-4', 0)).toBe(4)
+    expect(panelSpan('r7-7-7-4', 24)).toBe(7)
+    expect(rowsOf('3+2')).toEqual([3, 2])
+    expect(rowsOf('g3x2')).toEqual([3, 3])
   })
 })

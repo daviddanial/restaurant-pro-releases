@@ -830,3 +830,23 @@ drawn, every multi-image panel scrolls with the wheel (21; 4 are the one-image T
 → all 25 still drawn, **0 WebGL contexts killed** (no new contexts at all); Esc → no change; 5 × 5 → 2 × 1 keeps the
 first two; → 2 × 2 adds two empty, last active; Shift+F4 then picker 2 × 2 → four empty panels; greyed tools while
 the active panel is empty, live again after a rail click.
+
+## Card 7.1 (step 3 of 3) — More than 6 panels from F4, Split series and Ctrl+click, 2026-12-01
+
+RadiAnt 2026.1, on two synthetic CT studies made for this (scratchpad `make_many.py`: 12 plain series + "8 PHASES" +
+"12 PHASES"; `make_25.py`: 25 plain series of 3 images; both uploaded to the local Telerad):
+- Open multiple series (F4) with the first n series (n = 7–17, 20, 21, 25), Split series and Ctrl+click all use one
+  rule: **1 row up to 3 panels, 2 rows up to 9, 3 rows up to 20, 4 rows above; ⌈n / rows⌉ panels per row and the rest
+  in the last row, whose panels are wider.** 7 → 4 + 3, 8 → 4 + 4, 9 → 5 + 4, 10 → 4 + 4 + 2, 11 → 4 + 4 + 3,
+  12 → 4 + 4 + 4, 13 → 5 + 5 + 3, 14 → 5 + 5 + 4, 15 → 5 + 5 + 5, 16 → 6 + 6 + 4, 17 → 6 + 6 + 5, 20 → 7 + 7 + 6,
+  21 → 6 + 6 + 6 + 3, 25 → 7 + 7 + 7 + 4 (up to 7 per row — wider than the 5 × 5 picker). No six-panel limit.
+  (Not seen, inferred from the rule: 18, 19, 22–24.) My earlier guess "7 → 3 × 3" was wrong.
+- Split series on 12 PHASES (1 × 1) → 12 panels 4 + 4 + 4, each at Im 10/10. Ctrl+click from those 12 → 13 =
+  5 + 5 + 3, 14 = 5 + 5 + 4.
+
+Telerad (`viewportLayout.ts` `rowCountsFor`, `layoutForCount`, row layouts `r<per row>-…` with wider panels in a
+shorter row via grid spans): F4, Split series and Ctrl+click use the rule above, up to 25 panels (no six-panel cap; the F4
+dialog's "Telerad opens up to …" note now only shows above 25).
+
+Browser (synthetic studies): F4 7 → 4 + 3, 10 → 4 + 4 + 2, 16 → 6 + 6 + 4, 25 → 7 + 7 + 7 + 4, all panels drawn;
+Split series 12 PHASES → 4 + 4 + 4, parts at 10 / 10, last active; Ctrl+click → 5 + 5 + 3, 5 + 5 + 4; no console errors.

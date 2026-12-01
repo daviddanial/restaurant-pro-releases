@@ -1,16 +1,41 @@
 /**
  * '1x2' = two side by side, '1x3' = three side by side, '3+2' = three on top and two (wider) below, '3x2' = three by
  * two: what RadiAnt uses for 2, 3, 5 and 6 panels when panels are opened (Ctrl+click) or closed. Any other grid from
- * the Split screen picker is `g<columns>x<rows>` (e.g. 'g4x3').
+ * the Split screen picker is `g<columns>x<rows>` (e.g. 'g4x3'); rows with their own number of panels (Open multiple
+ * series, Split series, Ctrl+click above 6) are `r<per row>-…` (e.g. 'r4-4-2': the last row's panels are wider).
  */
-export type LayoutMode = '1x1' | '1x2' | '1x3' | '2x2' | '3+2' | '3x2' | `g${number}x${number}`
+export type LayoutMode = '1x1' | '1x2' | '1x3' | '2x2' | '3+2' | '3x2' | `g${number}x${number}` | `r${string}`
 
 /** RadiAnt's Split screen picker: up to 5 columns × 5 rows (one shared rendering engine draws them all). */
 export const MAX_GRID = 5
 /** Panels at most (the picker). */
 export const MAX_PANELS = MAX_GRID * MAX_GRID
-/** Panels Ctrl+click, Open multiple series (F4) and Split series (Ctrl+F5) fill at most, for now (card 7.1 step 3). */
-export const AUTO_PANELS = 6
+/** Panels Ctrl+click, Open multiple series (F4) and Split series (Ctrl+F5) fill at most (Telerad stops at 25). */
+export const AUTO_PANELS = MAX_PANELS
+
+/** Panels per row, top to bottom. */
+export function rowsOf(layout: LayoutMode): number[] {
+  if (layout === '3+2') return [3, 2]
+  const r = /^r(\d+(?:-\d+)*)$/.exec(layout)
+  if (r) return r[1].split('-').map(Number)
+  const g = gridOf(layout) ?? { cols: 1, rows: 1 }
+  return Array.from({ length: g.rows }, () => g.cols)
+}
+
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+/** Columns of the CSS grid that holds every row (each panel spans its share). */
+function gridColumns(rows: number[]): number {
+  return rows.reduce((l, n) => (l * n) / gcd(l, n), 1)
+}
+
+/** How many grid columns panel `index` spans (the panels of a shorter row are wider). */
+export function panelSpan(layout: LayoutMode, index: number): number {
+  const rows = rowsOf(layout)
+  const cols = gridColumns(rows)
+  let i = index
+  for (const n of rows) { if (i < n) return cols / n; i -= n }
+  return 1
+}
 
 /** Columns × rows of a layout; null for '3+2' (three on top, two below). */
 export function gridOf(layout: LayoutMode): { cols: number; rows: number } | null {
@@ -23,7 +48,8 @@ export function gridOf(layout: LayoutMode): { cols: number; rows: number } | nul
     case '3+2': return null
   }
   const m = /^g(\d+)x(\d+)$/.exec(layout)
-  return m ? { cols: Number(m[1]), rows: Number(m[2]) } : { cols: 1, rows: 1 }
+  if (m) return { cols: Number(m[1]), rows: Number(m[2]) }
+  return layout.startsWith('r') ? null : { cols: 1, rows: 1 }
 }
 
 /** The layout for a grid (the named ones where Telerad has them). */
@@ -55,8 +81,7 @@ export type ViewportSlot = {
 }
 
 export function slotCount(layout: LayoutMode): number {
-  const g = gridOf(layout)
-  return g ? g.cols * g.rows : 5
+  return rowsOf(layout).reduce((a, b) => a + b, 0)
 }
 
 export function layoutClassName(layout: LayoutMode): string {
@@ -65,15 +90,15 @@ export function layoutClassName(layout: LayoutMode): string {
   if (layout === '2x2') return 'layout-2x2'
   if (layout === '3+2') return 'layout-3p2'
   if (layout === '3x2') return 'layout-3x2'
-  if (layout.startsWith('g')) return 'layout-grid'
+  if (layout.startsWith('g') || layout.startsWith('r')) return 'layout-grid'
   return 'layout-1x1'
 }
 
-/** Columns / rows for the generic grid (CSS variables of .layout-grid). */
+/** Columns / rows for the generic grid (CSS variables of .layout-grid); panels span with `panelSpan`. */
 export function layoutGridStyle(layout: LayoutMode): Record<string, string> | undefined {
-  if (!layout.startsWith('g')) return undefined
-  const g = gridOf(layout)!
-  return { '--grid-cols': String(g.cols), '--grid-rows': String(g.rows) }
+  if (!layout.startsWith('g') && !layout.startsWith('r')) return undefined
+  const rows = rowsOf(layout)
+  return { '--grid-cols': String(gridColumns(rows)), '--grid-rows': String(rows.length) }
 }
 
 /**
@@ -135,12 +160,27 @@ export function clampActiveId(activeId: string, slots: ViewportSlot[]): string {
 }
 
 /**
- * RadiAnt layout for n panels (Ctrl+click adds one, × removes one; checked on P04):
- * 1 → 1×1, 2 → side by side, 3 → three side by side, 4 → 2×2, 5 → three on top + two below, 6 → 3×2.
+ * RadiAnt layout for n panels — the same for Ctrl+click, Open multiple series (F4) and Split series (Ctrl+F5); checked
+ * on P04 and synthetic studies with 14 and 25 series (2026-12-01): 1 row up to 3 panels, 2 rows up to 9, 3 rows up to 20,
+ * 4 rows above; ⌈n / rows⌉ per row and the rest in the last row (wider panels).
+ * 1 → 1×1, 2 → side by side, 3 → three side by side, 4 → 2×2, 5 → 3 + 2, 6 → 3×2, 7 → 4 + 3, 8 → 4 + 4, 9 → 5 + 4,
+ * 10 → 4 + 4 + 2, 13 → 5 + 5 + 3, 16 → 6 + 6 + 4, 20 → 7 + 7 + 6, 21 → 6 + 6 + 6 + 3, 25 → 7 + 7 + 7 + 4.
  */
+export function rowCountsFor(n: number): number[] {
+  if (n <= 1) return [1]
+  const rows = n <= 3 ? 1 : n <= 9 ? 2 : n <= 20 ? 3 : 4
+  const per = Math.ceil(n / rows)
+  const out: number[] = []
+  let left = n
+  while (left > 0) { out.push(Math.min(per, left)); left -= per }
+  return out
+}
+
 export function layoutForCount(n: number): LayoutMode {
-  // More than 6 (Open multiple series, Split series): the smallest grid that holds them, wider than tall.
-  if (n > 6) { const cols = Math.min(MAX_GRID, Math.ceil(Math.sqrt(n))); return gridLayout(cols, Math.ceil(n / cols)) }
+  if (n > 6) {
+    const rows = rowCountsFor(n)
+    return rows.every((c) => c === rows[0]) && rows[0] <= MAX_GRID ? gridLayout(rows[0], rows.length) : `r${rows.join('-')}`
+  }
   if (n === 6) return '3x2'
   if (n === 5) return '3+2'
   if (n === 4) return '2x2'

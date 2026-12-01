@@ -47,9 +47,13 @@ describe('Open multiple series (RadiAnt F4)', () => {
     expect(slotsForSeries([], [])).toBeNull()
   })
 
-  it('takes series of a prior and caps at six panels', () => {
+  it('takes series of a prior; 7 series → 4 + 3 (RadiAnt has no six-panel cap); stops at 25', () => {
     const r = slotsForSeries([{ seriesIdx: 1, studyId: 'P' }, ...[0, 1, 2, 3, 4, 5].map((seriesIdx) => ({ seriesIdx }))], [])!
-    expect(r.slots).toHaveLength(6)
+    expect(r.slots).toHaveLength(7)
+    expect(r.layout).toBe('r4-3')
     expect(r.slots[0]).toEqual({ id: 'slot-0', studyId: 'P', seriesIdx: 1, instanceIdx: 0 })
+    const many = slotsForSeries(Array.from({ length: 30 }, (_, seriesIdx) => ({ seriesIdx })), [])!
+    expect(many.slots).toHaveLength(25)
+    expect(many.layout).toBe('r7-7-7-4')
   })
 })

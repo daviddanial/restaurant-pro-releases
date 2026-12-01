@@ -89,6 +89,7 @@ import {
   studySeriesSummary,
   layoutClassName,
   layoutGridStyle,
+  panelSpan,
   pickGrid,
   layoutForCount,
   panelHeaderText,
@@ -1394,15 +1395,18 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
             <div className="viewer-panes viewer-panes-empty" aria-label="No panel open" />
           ) : (
             <div className={`viewer-panes ${layoutClassName(maximizedId ? '1x1' : effectiveLayout)}`} style={maximizedId ? undefined : layoutGridStyle(effectiveLayout) as React.CSSProperties}>
-              {slots.map((slot) => {
+              {slots.map((slot, slotIndex) => {
                 const slotDetail = studyOf(slot)
                 if (!slotDetail) return null
+                // Rows with fewer panels (RadiAnt: 4 + 4 + 2 …): those panels are wider.
+                const span = maximizedId || !layoutGridStyle(effectiveLayout) ? undefined : panelSpan(effectiveLayout, slotIndex)
                 if (slot.empty) {
                   // RadiAnt: an empty panel is black, its header has ☐ / × only; a rail click or drop fills it.
                   return (
                     <ViewportPane
                       key={slot.id}
                       title=""
+                      span={span}
                       active={slot.id === activeSlotId}
                       hidden={Boolean(maximizedId && maximizedId !== slot.id)}
                       maximized={maximizedId === slot.id}
@@ -1422,6 +1426,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
                 return (
                   <ViewportPane
                     key={slot.id}
+                    span={span}
                     title={panelHeaderText(
                       display.hidePatient ? MASK : slotDetail.study.patientName,
                       paneTimes[paneTimeKey(slot)] ?? null,
@@ -1529,6 +1534,7 @@ export function StudyViewerPage({ shareMode = false }: StudyViewerProps) {
 
 function ViewportPane({
   title,
+  span,
   active,
   hidden = false,
   maximized = false,
@@ -1541,6 +1547,8 @@ function ViewportPane({
 }: {
   /** RadiAnt panel header: "<patient> - <date time> - <series>", with ☐ and ×. */
   title: string
+  /** Grid columns this panel spans (a row with fewer panels has wider ones). */
+  span?: number
   active: boolean
   hidden?: boolean
   maximized?: boolean
@@ -1556,7 +1564,7 @@ function ViewportPane({
   return (
     <section
       className={`viewer-pane radiant ${active ? 'active' : ''}${dropping ? ' drop-target' : ''}`}
-      style={hidden ? { display: 'none' } : undefined}
+      style={hidden ? { display: 'none' } : span && span > 1 ? { gridColumn: `span ${span}` } : undefined}
       onMouseDown={onActivate}
       onDragEnter={(e) => { if (accepts(e)) { e.preventDefault(); setDropping(true) } }}
       onDragOver={(e) => { if (accepts(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } }}

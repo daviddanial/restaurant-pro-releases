@@ -942,6 +942,7 @@ button, input, select, textarea {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: repeat(auto-fit, minmax(220px, 1fr));
   }
+  .viewer-panes.layout-grid > .viewer-pane { grid-column: auto !important; }
 }
 .viewer-series .muted { color: #64748b; font-size: 0.8125rem; }
 

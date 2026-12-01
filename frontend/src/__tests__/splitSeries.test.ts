@@ -70,8 +70,11 @@ describe('Split series placement (RadiAnt)', () => {
       .toEqual([{ id: 'slot-0', seriesIdx: 3, instanceIdx: 1, part: [5, 6] }])
   })
 
-  it('stops at six panels', () => {
-    const slots: ViewportSlot[] = [0, 1, 2, 3, 4].map((i) => ({ id: `slot-${i}`, seriesIdx: i, instanceIdx: 0 }))
-    expect(splitSlot(slots, 'slot-0', parts, () => 0)!.slots).toHaveLength(6)
+  it('12 parts open as 12 panels (RadiAnt 12 PHASES → 4 + 4 + 4); stops at 25', () => {
+    const twelve = Array.from({ length: 12 }, (_, k) => [k])
+    const r = splitSlot([{ id: 'slot-0', seriesIdx: 13, instanceIdx: 0 }], 'slot-0', twelve, () => 0)!
+    expect(r.slots).toHaveLength(12)
+    const full: ViewportSlot[] = Array.from({ length: 24 }, (_, i) => ({ id: `slot-${i}`, seriesIdx: i, instanceIdx: 0 }))
+    expect(splitSlot(full, 'slot-0', parts, () => 0)!.slots).toHaveLength(25)
   })
 })
