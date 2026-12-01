@@ -674,3 +674,13 @@ down → S-I 31.8° (as RadiAnt); views 1–6 (Left 90°, Right −90°, Superio
 −29.9°, the angle swept round the view centre); window → WW 382 / WL 237 (as RadiAnt); cube turns with the view (R and
 A faces); F12, Ctrl+R; MIP B/W bright bone projection, rotatable, −19.1° for 120 px as in VR; MIP B/W Inverse dark on
 white; back to Angio keeps the view; Topogram → 3D button grey, F3 nothing; no console errors.
+
+### Card 8.4 — 3D mouse tools: wheel zoom and real Ctrl+R (2026-12-01)
+
+Card 8.4's items are covered by the 3D VR window (card 8.2): 3D rotate (200 px → L-R −31.8°; down → S-I **+31.8°** in
+RadiAnt, the card's −31.8° is not RadiAnt), Roll, Pan, Zoom, Adjust window (RadiAnt **+50** WW per 100 px, not the
+card's +100), angles with one decimal, cube faces, Ctrl+R. Added: the mouse wheel zooms the 3D view (up = closer, 1.25
+per step, as Ctrl+wheel in the panels). In RadiAnt 2026.1 under Wine the wheel changed nothing in the VR window (also
+with Ctrl; the same wheel events scrolled the main window 1 → 6), possibly because Wine does not pass wheel events to
+its OpenGL view — so the wheel follows the card. Browser: two steps up zoom in, two down back; a real Ctrl+R in
+Chrome resets the 3D view (−19.1° → 0.0°) without reloading the page. "Removes cuts" comes with card 8.5.

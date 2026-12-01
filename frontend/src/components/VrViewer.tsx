@@ -41,6 +41,8 @@ import { dragRotation, rotateCamera, type V3 } from '../mprRotate'
 import { orientationLetters } from '../reformat'
 
 type LeftTool = 'rotate3d' | 'roll' | 'pan' | 'zoom' | 'window'
+/** One wheel step (as Ctrl+wheel in the panels). */
+const WHEEL_ZOOM = 1.25
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const scale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s]
@@ -306,6 +308,27 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
   }
+
+  // Wheel zooms the 3D view (card 8.4): up = closer, 1.25 per step as Ctrl+wheel in the panels; Ctrl+wheel the same.
+  useEffect(() => {
+    const el = elementRef.current
+    if (!el || !volumeReady) return
+    let acc = 0
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      acc += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY
+      if (Math.abs(acc) < 40) return // trackpads send many small steps
+      const zoomIn = acc < 0
+      acc = 0
+      const vp = getViewport() as (Types.IVolumeViewport & { getZoom?: () => number; setZoom?: (z: number) => void }) | undefined
+      if (!vp?.getZoom || !vp.setZoom) return
+      vp.setZoom(vp.getZoom() * (zoomIn ? WHEEL_ZOOM : 1 / WHEEL_ZOOM))
+      vp.render()
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [volumeReady, getViewport])
 
   // Overlay: angles and letters follow the camera.
   useEffect(() => {
