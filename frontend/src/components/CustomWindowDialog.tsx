@@ -16,6 +16,9 @@ type Props = {
   initial: WindowValues
   modality: string | null | undefined
   userPresets: UserPreset[]
+  /** The study's hospital presets (card 5.5): shown read-only; a Telerad admin edits them. */
+  hospitalPresets?: UserPreset[]
+  hospitalName?: string | null
   /** Open with the Presets section shown ("Save current window as preset…"). */
   showPresets?: boolean
   onApply: (w: WindowValues) => void
@@ -31,7 +34,7 @@ const six = (v: number) => (Number.isFinite(v) ? v.toFixed(6) : '')
  * Presets: Name (this modality's user presets), Shortcut 2–9, a new-name field with Add, Delete.
  * OK applies the window; Cancel leaves the image as it was.
  */
-export function CustomWindowDialog({ initial, modality, userPresets, showPresets = false, onApply, onPresetsChange, onClose }: Props) {
+export function CustomWindowDialog({ initial, modality, userPresets, hospitalPresets = [], hospitalName = null, showPresets = false, onApply, onPresetsChange, onClose }: Props) {
   const group = presetModality(modality)
   const [mode, setMode] = useState<'wlww' | 'minmax'>('wlww')
   const [a, setA] = useState(six(initial.center))
@@ -45,6 +48,7 @@ export function CustomWindowDialog({ initial, modality, userPresets, showPresets
   onCloseRef.current = onClose
 
   const mine = useMemo(() => userPresets.filter((p) => p.modality === group), [userPresets, group])
+  const ours = useMemo(() => hospitalPresets.filter((p) => p.modality === group), [hospitalPresets, group])
 
   useEffect(() => {
     const release = holdViewerKeys()
@@ -158,6 +162,20 @@ export function CustomWindowDialog({ initial, modality, userPresets, showPresets
               <button type="button" className="btn secondary" disabled={!newName.trim() || !current} onClick={add}>Add</button>
               <button type="button" className="btn secondary" disabled={!selectedId} onClick={remove}>Delete</button>
             </div>
+            {ours.length > 0 && (
+              <div className="cw-hospital" aria-label="Hospital presets">
+                <span className="cw-hospital-title">{hospitalName ? `${hospitalName} presets` : 'Hospital presets'} <span className="muted">(read-only; your own preset on the same key wins)</span></span>
+                <ul>
+                  {ours.map((p) => (
+                    <li key={p.id}>
+                      <button type="button" className="cw-hospital-item" onClick={() => { setA(six(mode === 'wlww' ? p.center : windowToMinMax(p).min)); setB(six(mode === 'wlww' ? p.width : windowToMinMax(p).max)) }}>
+                        {p.key != null ? <span className="cw-hospital-key">{p.key}</span> : null}{p.name} <span className="muted">{Math.round(p.center)} / {Math.round(p.width)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </fieldset>
         )}
 

@@ -60,14 +60,13 @@ import {
 } from '../studyAnnotations'
 import {
   fullDynamicWindow,
-  loadUserPresets,
   presetForKey,
   resolvePresets,
-  saveUserPresets,
   windowHudText,
   type UserPreset,
   type WindowValues,
 } from '../wlPresets'
+import { hospitalNameFor, hospitalPresetsFor, loadHospitalPresets, personalPresets, reloadPersonalFromBrowser, setPersonal, syncPersonal, PRESETS_EVENT } from '../wlPresetStore'
 import { CustomWindowDialog } from './CustomWindowDialog'
 import {
   getClipboard,
@@ -171,11 +170,9 @@ type VisiblePanesDetail = { action: 'count' | 'delete'; count: number }
 
 // ------------------------------------------------------------------ window presets (RadiAnt)
 
-/** User presets changed (any pane, or another tab): every pane reloads its menu. */
-const PRESETS_EVENT = 'telerad:wl-presets'
+/** User presets changed (any pane, another tab, or loaded from the server): every pane reloads its menu (card 5.5). */
 function storeUserPresets(next: UserPreset[]) {
-  saveUserPresets(next)
-  window.dispatchEvent(new Event(PRESETS_EVENT))
+  setPersonal(next)
 }
 const CHIPS_KEY = 'telerad.wlChips'
 function loadChipsOn(): boolean {
@@ -599,7 +596,9 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   const [wlTag, setWlTag] = useState<(WindowValues & { label: string | null }) | null>(null)
   /** The image's own DICOM window (key 0 "Default window"). */
   const defaultWlRef = useRef<WindowValues | null>(null)
-  const [userPresets, setUserPresets] = useState<UserPreset[]>(loadUserPresets)
+  const [userPresets, setUserPresets] = useState<UserPreset[]>(personalPresets)
+  const presetStudyId = persist?.studyId ?? null
+  const [hospitalPresets, setHospitalPresets] = useState<UserPreset[]>(() => hospitalPresetsFor(presetStudyId))
   const [chipsOn, setChipsOn] = useState(loadChipsOn)
   const [customDialog, setCustomDialog] = useState<{ presets: boolean } | null>(null)
   const wlRef = useRef(wl)
@@ -665,14 +664,17 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
   positionsRef.current = stackPositions
 
   const hasMultiFrame = instances.some((i) => (i.numberOfFrames || 1) > 1)
-  const presets = useMemo(() => resolvePresets(modality, userPresets), [modality, userPresets])
+  const presets = useMemo(() => resolvePresets(modality, userPresets, hospitalPresets), [modality, userPresets, hospitalPresets])
   useEffect(() => {
-    const reload = () => setUserPresets(loadUserPresets())
-    const onStorage = (e: StorageEvent) => { if (e.key === 'telerad.wlPresets') reload() }
+    const reload = () => { setUserPresets(personalPresets()); setHospitalPresets(hospitalPresetsFor(presetStudyId)) }
+    const onStorage = (e: StorageEvent) => { if (e.key === 'telerad.wlPresets') reloadPersonalFromBrowser() }
     window.addEventListener(PRESETS_EVENT, reload)
     window.addEventListener('storage', onStorage)
+    // Card 5.5: the user's own presets from the server, and the presets of this study's hospital.
+    if (presetStudyId) { void syncPersonal(); void loadHospitalPresets(presetStudyId) }
+    reload()
     return () => { window.removeEventListener(PRESETS_EVENT, reload); window.removeEventListener('storage', onStorage) }
-  }, [])
+  }, [presetStudyId])
   const display = useAnnotationsDisplay()
   const current = stack[stackIndex]
   const counterLabel = current
@@ -2600,6 +2602,8 @@ export const DicomViewport = forwardRef<DicomViewportHandle, Props>(function Dic
           initial={wl.width > 0 ? wl : (defaultWlRef.current ?? { center: 40, width: 400 })}
           modality={modality}
           userPresets={userPresets}
+          hospitalPresets={hospitalPresets}
+          hospitalName={hospitalNameFor(presetStudyId)}
           showPresets={customDialog.presets}
           onApply={(w) => applyWindowPreset(w, null)}
           onPresetsChange={(next) => { setUserPresets(next); storeUserPresets(next) }}

@@ -886,3 +886,27 @@ panes, lines, measurements, squares, text); Ctrl+Shift+P → print preview with 
 window leave no measurements; nothing shown in the main viewer; no console errors. Found and fixed on the way: Save all
 first painted the panes' dark backgrounds over their images; an ellipse drawn partly outside the image gets no values
 (Cornerstone, as in the main viewer before its fix).
+
+## Card 5.5 — Server-side window presets, per user and hospital-wide (done, FR-VW-046), 2026-12-01
+
+Skipped on 2026-11-27 (open question: whose hospital, for radiologists who belong to none). Decided 2026-12-01:
+"hospital-wide" = the hospital of the study that is open; a Telerad admin edits them; on the same key the user's own
+wins, then the hospital's, then RadiAnt's; no "all hospitals" presets for now; starter presets (Stroke, Subdural, Liver)
+are entered by the admin once the radiologists agree on the values (not seeded).
+
+Telerad: table `wl_presets` (USER / HOSPITAL) + `wl_presets_saved` (V19); `GET/PUT /api/wl-presets/mine`,
+`GET /api/studies/{id}/wl-presets` (the study's hospital, normal study access), `GET/PUT
+/api/admin/hospitals/{id}/wl-presets` (admin); audit `WL_PRESETS_SAVE` / `WL_PRESETS_HOSPITAL_SAVE`; the dialog's
+rules on the server (key 2–9 once and a name once per modality). Viewer (`wlPresetStore.ts`): starts from the browser
+copy, then the server; the first time a user has nothing on the server this browser's presets are sent up; offline the
+browser copy is used. W/L ▾ menu, keys 2–9 and the MPR window merge the three; Custom window → Presets lists the
+hospital's read-only ("<hospital> presets (read-only; your own preset on the same key wins)"); admin page → Window
+presets (pick a hospital, add / change / remove, Save).
+
+Browser: rad's browser preset "Stroke 35/40 key 8" imported on opening P04 (server: saved). Admin → Demo General
+Hospital: Stroke 8, Liver 9, CT Lungs wide 7, Subdural (no key) → on P04 the menu shows CT Lungs wide on 7 (hospital
+over RadiAnt), Liver 9, Subdural, and each applies with its label ("WL: -600 WW: 1600 [CT Lungs wide]"); the dialog
+lists the four read-only; adding the radiologist's own "My stroke" 40/80 on 8 → key 8 = My stroke (own over hospital),
+saved on the server. City Medical Center study: RadiAnt's CT Lungs on 7, the radiologist's own presets, none of Demo
+General Hospital's. Test presets removed afterwards (hospital list empty, rad's own back to Stroke 35/40 key 8).
+Found on the way: Hibernate schema check (SMALLINT key column) — fixed in the entity.
