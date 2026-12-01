@@ -19,12 +19,14 @@ import {
   CobbAngleTool,
   EllipticalROITool,
   CrosshairsTool,
+  PlanarRotateTool,
   TrackballRotateTool,
 } from '@cornerstonejs/tools'
 import dicomImageLoader from '@cornerstonejs/dicom-image-loader'
 import { imageAuthHeaders, imageBase } from '../imageSource'
 import { withRetry } from './retryingLoader'
 import { StackProbeTool } from './stackProbeTool'
+import { RadiantCrosshairsTool } from './radiantCrosshairsTool'
 
 /** Background (prefetch) downloads allowed at once. The default is 1000, which sends a whole
  *  series at once: a newly opened study queues behind it, and one dropped connection fails
@@ -99,6 +101,8 @@ export function ensureCornerstoneInit(): Promise<void> {
         addTool(PartialEllipticalROITool)
         addTool(StackProbeTool)
         addTool(CrosshairsTool)
+        addTool(RadiantCrosshairsTool)
+        addTool(PlanarRotateTool)
         addTool(TrackballRotateTool)
         toolsRegistered = true
       }

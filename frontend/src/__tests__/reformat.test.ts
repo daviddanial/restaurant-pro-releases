@@ -15,6 +15,14 @@ describe('in-panel reformat (RadiAnt Ctrl+Alt+1/2/3)', () => {
     expect(orientationLetters([0, 0, 0], view([0, 0, 1], [0, 1, 0]))).toEqual({ top: 'S', bottom: 'I', left: 'A', right: 'P' })
   })
 
+  it('a turned view gets combined letters (RadiAnt: sagittal rolled 45° → AS, IA, SP)', () => {
+    const c = Math.SQRT1_2
+    const l = orientationLetters([0, 0, 0], view([0, -c, c], [0, c, c]))
+    expect(l.top).toBe('AS')
+    expect(l.right).toBe('PS')
+    expect(orientationLetters([0, 0, 0], view([0, 0, 1], [0, Math.cos(0.22), Math.sin(0.22)])).right).toBe('P')
+  })
+
   it('axial: A top, R left', () => {
     expect(orientationLetters([0, 0, 0], view([0, -1, 0], [1, 0, 0]))).toEqual({ top: 'A', bottom: 'P', left: 'R', right: 'L' })
   })

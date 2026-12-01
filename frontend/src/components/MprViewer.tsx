@@ -16,7 +16,7 @@ import {
   PanTool,
   ZoomTool,
   StackScrollTool,
-  CrosshairsTool,
+  PlanarRotateTool,
   TrackballRotateTool,
 } from '@cornerstonejs/tools'
 import { buildWadoUriImageId, ensureCornerstoneInit } from '../cornerstone/initCornerstone'
@@ -27,8 +27,10 @@ import {
 import { fullDynamicWindow, loadUserPresets, presetForKey, resolvePresets } from '../wlPresets'
 import { DEFAULT_MPR_LAYOUT, MPR_LAYOUTS, PANE_COLORS, mprGrid, mprWindowText, nextMprLayout, paneArea, type MprLayout, type MprPane } from '../mprLayout'
 import { orientationLetters } from '../reformat'
+import { RadiantCrosshairsTool } from '../cornerstone/radiantCrosshairsTool'
+import { dragRotation, normalAlong, rotateCamera, type V3 } from '../mprRotate'
 import { ToolButton } from './ToolButton'
-import { IconFullscreen, IconLayout2x2, IconPan, IconReset, IconStackScroll, IconWindowLevel, IconZoom, Icon3DCursor, IconVolume3d } from '../icons'
+import { IconFullscreen, IconLayout2x2, IconPan, IconReset, IconStackScroll, IconWindowLevel, IconZoom, Icon3DCursor, IconVolume3d, IconRotateLeft, IconTransformations } from '../icons'
 import { MPR_THICKNESS, THICK_MENU, dragThickness, mmPerPixel, nextThickMode, setThickMode, thicknessLabel, type ThickMode, type Thickness } from '../mprThickness'
 import type { MenuEntry } from './PopupMenu'
 
@@ -174,7 +176,7 @@ export function MprViewer({
   const show3d = layout === 'quad3d'
 
   // RadiAnt MPR toolbar: the left-button tool (B, M, Z, W, H), Axes (F3), Negative (F11), thickness per pane.
-  type LeftTool = 'browse' | 'pan' | 'zoom' | 'window' | 'thickness'
+  type LeftTool = 'rotate3d' | 'roll' | 'browse' | 'pan' | 'zoom' | 'window' | 'thickness'
   const [leftTool, setLeftTool] = useState<LeftTool>('browse')
   const [invert, setInvert] = useState(false)
   type PlanePane = 'axial' | 'sagittal' | 'coronal'
@@ -276,7 +278,8 @@ export function MprViewer({
         planeTg.addTool(PanTool.toolName)
         planeTg.addTool(ZoomTool.toolName)
         planeTg.addTool(StackScrollTool.toolName)
-        planeTg.addTool(CrosshairsTool.toolName, {
+        planeTg.addTool(PlanarRotateTool.toolName)
+        planeTg.addTool(RadiantCrosshairsTool.toolName, {
           getReferenceLineColor: (viewportId: string) => {
             if (viewportId.includes('axial')) return PLANE_COLORS.axial
             if (viewportId.includes('sagittal')) return PLANE_COLORS.sagittal
@@ -548,7 +551,7 @@ export function MprViewer({
     const { Primary, Secondary, Auxiliary } = ToolsEnums.MouseBindings
     const { Shift, Ctrl } = ToolsEnums.KeyboardBindings
     const left: Record<LeftTool, string | null> = {
-      browse: StackScrollTool.toolName, pan: PanTool.toolName, zoom: ZoomTool.toolName, window: WindowLevelTool.toolName, thickness: null,
+      rotate3d: null, roll: PlanarRotateTool.toolName, browse: StackScrollTool.toolName, pan: PanTool.toolName, zoom: ZoomTool.toolName, window: WindowLevelTool.toolName, thickness: null,
     }
     const per = new Map<string, { mouseButton: number; modifierKey?: number }[]>()
     const add = (name: string, b: { mouseButton: number; modifierKey?: number }) => per.set(name, [...(per.get(name) ?? []), b])
@@ -558,16 +561,16 @@ export function MprViewer({
     add(WindowLevelTool.toolName, { mouseButton: Primary, modifierKey: Ctrl })
     add(ZoomTool.toolName, { mouseButton: Secondary })
     add(PanTool.toolName, { mouseButton: Primary, modifierKey: Shift })
-    for (const name of [WindowLevelTool.toolName, PanTool.toolName, ZoomTool.toolName, StackScrollTool.toolName]) {
+    for (const name of [WindowLevelTool.toolName, PanTool.toolName, ZoomTool.toolName, StackScrollTool.toolName, PlanarRotateTool.toolName]) {
       try { tg.setToolPassive(name, { removeAllBindings: true }) } catch { /* ignore */ }
     }
     for (const [name, bindings] of per) tg.setToolActive(name, { bindings: bindings as never })
     // The lines stay grabbable whatever the left tool is (RadiAnt): passive, not bound to a button.
     if (linkViews) {
-      tg.setToolPassive(CrosshairsTool.toolName)
+      tg.setToolPassive(RadiantCrosshairsTool.toolName)
       syncFourthToPlanes()
     } else {
-      tg.setToolDisabled(CrosshairsTool.toolName)
+      tg.setToolDisabled(RadiantCrosshairsTool.toolName)
     }
   }, [linkViews, leftTool, ready, planeToolGroupId, syncFourthToPlanes])
 
@@ -751,6 +754,47 @@ export function MprViewer({
     window.addEventListener('pointerup', up)
   }
 
+  /**
+   * 3D rotate (R): dragging turns the planes round the pane's screen axis ⟂ to the movement, about the crosshair
+   * centre, one radian per 360 px (RadiAnt); the plane whose normal is that axis keeps its view.
+   */
+  const startRotateDrag = (pane: MprPane, e: React.PointerEvent) => {
+    if (leftTool !== 'rotate3d' || e.button !== 0 || e.shiftKey || e.ctrlKey || e.altKey || !isPlane(pane)) return
+    const engine = engineRef.current
+    if (!engine) return
+    let last = { x: e.clientX, y: e.clientY }
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - last.x
+      const dy = ev.clientY - last.y
+      last = { x: ev.clientX, y: ev.clientY }
+      const src = engine.getViewport(viewportIds[pane]) as Types.IVolumeViewport | undefined
+      if (!src) return
+      const cam = src.getCamera()
+      if (!cam.viewUp || !cam.viewPlaneNormal) return
+      const r = dragRotation({ viewUp: cam.viewUp as unknown as V3, viewPlaneNormal: cam.viewPlaneNormal as unknown as V3 }, dx, dy)
+      if (!r) return
+      const tool = ToolGroupManager.getToolGroup(planeToolGroupId)?.getToolInstance(RadiantCrosshairsTool.toolName) as { toolCenter?: number[] } | undefined
+      const center = (tool?.toolCenter ?? cam.focalPoint) as unknown as V3
+      const ids: string[] = []
+      for (const id of planeIds) {
+        const vp = engine.getViewport(id) as Types.IVolumeViewport | undefined
+        const c = vp?.getCamera()
+        if (!vp || !c?.position || !c.focalPoint || !c.viewUp || !c.viewPlaneNormal) continue
+        if (normalAlong(c.viewPlaneNormal as unknown as V3, r.axis)) continue
+        const t = rotateCamera({
+          position: c.position as unknown as V3, focalPoint: c.focalPoint as unknown as V3,
+          viewUp: c.viewUp as unknown as V3, viewPlaneNormal: c.viewPlaneNormal as unknown as V3,
+        }, center, r.axis, r.angle)
+        vp.setCamera({ position: t.position as Types.Point3, focalPoint: t.focalPoint as Types.Point3, viewUp: t.viewUp as Types.Point3, viewPlaneNormal: t.viewPlaneNormal as Types.Point3 })
+        ids.push(id)
+      }
+      engine.renderViewports(ids)
+    }
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
   const toggleFullScreen = () => {
     const el = document.fullscreenElement ? null : (document.querySelector(`[data-mpr="${reactId}"]`)?.closest('.mpr-window') as HTMLElement | null)
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
@@ -803,7 +847,7 @@ export function MprViewer({
     const t = e.target as HTMLElement
     if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return
     const plain = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
-    const tools: Record<string, LeftTool> = { KeyB: 'browse', KeyM: 'pan', KeyZ: 'zoom', KeyW: 'window', KeyH: 'thickness' }
+    const tools: Record<string, LeftTool> = { KeyR: 'rotate3d', KeyT: 'roll', KeyB: 'browse', KeyM: 'pan', KeyZ: 'zoom', KeyW: 'window', KeyH: 'thickness' }
     if (plain && tools[e.code]) { e.preventDefault(); setLeftTool(tools[e.code]); return }
     if (plain && e.key === 'F2') { e.preventDefault(); changeThick(active, nextThickMode); return }
     if (plain && e.key === 'F3') { e.preventDefault(); setLinkViews((v) => !v); return }
@@ -899,6 +943,8 @@ export function MprViewer({
           menuLabel="Axes"
         />
         <span className="mpr-tb-sep" />
+        {toolBtn('rotate3d', IconTransformations, '3D rotate', 'R')}
+        {toolBtn('roll', IconRotateLeft, 'Roll', 'T')}
         {toolBtn('browse', IconStackScroll, 'Browse', 'B')}
         {toolBtn('pan', IconPan, 'Pan', 'M')}
         {toolBtn('zoom', IconZoom, 'Zoom', 'Z', () => [{ kind: 'item', id: 'mpr-fill', label: 'Fill viewport', shortcut: 'Ctrl+0', onSelect: fillViewport }])}
@@ -970,7 +1016,7 @@ export function MprViewer({
               key={pane}
               className={`viewer-pane mpr-pane mpr-${pane}${active === pane ? ' active' : ''}`}
               style={{ gridArea: paneArea(pane), display: grid.shown.includes(pane) ? undefined : 'none' }}
-              onPointerDownCapture={(e) => { setActive(pane); startThicknessDrag(pane, e) }}
+              onPointerDownCapture={(e) => { setActive(pane); startThicknessDrag(pane, e); startRotateDrag(pane, e) }}
               onDoubleClick={() => setMaximized((m) => (m ? null : pane))}
               data-pane={pane}
             >

@@ -591,3 +591,29 @@ wheel down on axial moves the axial line down in the sagittal pane; no console e
 Not yet (part 2c): 3D rotate / Roll / dragging a line rotates it (oblique), Save ▾, Print ▾, Measurements ▾, Settings,
 Auto centering, Center all, Synchronize with, Custom window, Synchronize window settings. Telerad's window drag is faster
 than RadiAnt's (Cornerstone's default sensitivity).
+
+## Card 6.1 (part 2c) — Oblique MPR: line drag turns, 3D rotate (R), Roll (T) (done, FR-VW-040), 2026-12-01
+
+RadiAnt 2026.1 on P04 Liver_Delay (3D MPR window, default layout, sagittal pane 400 × 282):
+- Dragging the crossing (+50, +40 px) moves both lines: the coronal line backwards, the axial line down.
+- Dragging the axial (yellow) line far from the centre (x 60) or near it (x 160) down by 52 px turns both lines round
+  the centre (about 20° at 140 px from it, more when nearer); the axial and coronal panes become oblique cuts.
+- 3D rotate (R): a drag of 80 px to the right in the sagittal pane turned the sagittal and coronal planes round the
+  head–foot axis (the axial pane's sagittal line 90° → 77.3°; 160 px → 64.5°: one radian per 360 px); the axial image
+  stayed upright. 80 px down: the coronal pane's axial line 0° → −12.7°.
+- Roll (T): 80 px sideways at the top-left of the sagittal pane turned its view 45.5° (the angle swept round the pane
+  centre); letters became AS / IA / SP; the other panes did not change.
+- Ctrl+R resets everything.
+
+Telerad: `RadiantCrosshairsTool` (a Cornerstone CrosshairsTool whose grab near one line turns instead of shifting,
+and whose crossing — inside Cornerstone's gap — moves both lines); 3D rotate (R) turns the plane cameras round the
+crosshair centre (`mprRotate.ts`, rate and signs measured on RadiAnt); Roll (T) is Cornerstone's PlanarRotateTool;
+orientation letters combine axes with at least a quarter of the direction, largest first; 3D rotate and Roll buttons
+between Axes and Browse, keys R and T.
+
+Browser (P04 Liver_Delay): line drag at x 60 down 52 px → yellow line ≈ 20° rising to the right, pink tilted the same
+way as RadiAnt; crossing drag → both lines moved (+50, +40); 3D rotate 80 px right → axial pane's sagittal line 77.3°
+(RadiAnt 77.3°), 80 px down → coronal pane's axial line −12.7° (RadiAnt −12.7°); Roll 80 px → 41.5° (the angle swept
+round Telerad's pane centre) with letters SA / IP / AI / PS; Ctrl+R → S I A P; no console errors.
+Still not done (later): Save ▾, Print ▾, Measurements ▾, Settings, Auto centering, Center all, Synchronize with,
+Custom window; reference lines in the main viewer and pop-out (card 6.5).

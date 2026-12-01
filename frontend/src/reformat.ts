@@ -25,16 +25,18 @@ export function orientationLetters(focal: number[], toCanvas: (p: number[]) => n
     const c = toCanvas(p)
     return [c[0] - o[0], c[1] - o[1]]
   })
+  // The screen direction in patient space: component per axis ∝ how far that axis moves along it on screen.
+  // Letters of every axis with at least a quarter of the direction, largest first ("AS" for a view turned 45°).
   const pick = (k: 0 | 1, sign: 1 | -1) => {
-    let best = -1
-    let bestV = 0
-    deltas.forEach((d, axis) => {
-      if (Math.abs(d[k]) > bestV) { bestV = Math.abs(d[k]); best = axis }
-    })
-    if (best < 0 || bestV < 1e-6) return ''
-    // The + direction of `best` points along +screen k when its delta is positive.
-    const plusThere = deltas[best][k] * sign > 0
-    return plusThere ? LETTERS[best][0] : LETTERS[best][1]
+    const comps = deltas.map((d) => d[k] * sign)
+    const len = Math.hypot(...comps)
+    if (len < 1e-6) return ''
+    return comps
+      .map((v, axis) => ({ axis, v: v / len }))
+      .filter((c) => Math.abs(c.v) >= 0.25)
+      .sort((a, b) => Math.abs(b.v) - Math.abs(a.v))
+      .map((c) => (c.v > 0 ? LETTERS[c.axis][0] : LETTERS[c.axis][1]))
+      .join('')
   }
   return { right: pick(0, 1), left: pick(0, -1), bottom: pick(1, 1), top: pick(1, -1) }
 }
