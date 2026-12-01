@@ -20,7 +20,8 @@ export type Cut = {
   proj: { o: Pt; di: Pt; dj: Pt; dk: Pt }
 }
 
-export type Step = { kind: 'cut'; cut: Cut } | { kind: 'restore' }
+/** `restore`: the whole volume (Restore volume, Reset scene), or a 3D snapshot's cuts. */
+export type Step = { kind: 'cut'; cut: Cut } | { kind: 'restore'; cuts?: Cut[] }
 /** Undo history: `base` cuts (kept by Clear history), the steps, and how many of them are in effect. */
 export type ScalpelHistory = { base: Cut[]; steps: Step[]; n: number }
 
@@ -32,7 +33,9 @@ export function activeCuts(h: ScalpelHistory): Cut[] {
   let from = -1
   done.forEach((s, i) => { if (s.kind === 'restore') from = i })
   const cuts = done.slice(from + 1).flatMap((s) => (s.kind === 'cut' ? [s.cut] : []))
-  return from >= 0 ? cuts : [...h.base, ...cuts]
+  if (from < 0) return [...h.base, ...cuts]
+  const r = done[from]
+  return [...(r.kind === 'restore' ? r.cuts ?? [] : []), ...cuts]
 }
 
 /** A new step (drops what could be redone). */

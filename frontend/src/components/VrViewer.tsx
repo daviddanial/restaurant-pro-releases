@@ -43,6 +43,11 @@ import {
   EMPTY_HISTORY, activeCuts, canRedo, canUndo, clearHistory, cutSlice, polygonMask, pushStep, redo, undo,
   type Cut, type Pt, type ScalpelHistory,
 } from '../vrScalpel'
+import {
+  nextIndex, previousIndex, saveImageName, snapshotFileName, snapshotsFromJson, snapshotsToJson,
+  type SnapshotCamera, type VrSnapshot,
+} from '../vrSnapshots'
+import { canvasToBlob, downloadBlob } from '../viewerCapture'
 
 type LeftTool = 'rotate3d' | 'roll' | 'pan' | 'zoom' | 'window' | 'scalpel'
 /** One wheel step (as Ctrl+wheel in the panels). */
@@ -72,7 +77,15 @@ function normalFor(cam: { viewPlaneNormal?: unknown; position?: unknown; focalPo
  * letters, and an orientation cube top-right (A/P red, R/L blue, S/I green). Toolbar in RadiAnt's order; tools that
  * come with later cards (save, print, snapshots, scalpel, measurements, settings) are shown greyed.
  */
-export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string; seriesUid: string; instances: MprInstance[] }) {
+export function VrViewer({ studyUid, seriesUid, instances, title, onPrint }: {
+  studyUid: string
+  seriesUid: string
+  instances: MprInstance[]
+  /** The window title (Save image and snapshot file names follow it, as RadiAnt). */
+  title: string
+  /** Print (Ctrl+P): Telerad's print preview with the 3D image. */
+  onPrint?: (canvas: HTMLCanvasElement) => void
+}) {
   const reactId = useId().replace(/:/g, '')
   const engineId = `telerad-vr-re-${reactId}`
   const viewportId = `telerad-vr-vp-${reactId}`
@@ -81,6 +94,8 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
   /** This window's own copy of the volume once something is cut (the main viewer and MPR windows stay whole). */
   const cutVolumeId = `vr-cut-${reactId}`
   const shownVolRef = useRef(volumeId)
+  /** A 3D snapshot's camera, applied once the view kind (3D / MIP) it needs is shown. */
+  const pendingCamRef = useRef<SnapshotCamera | null>(null)
   const elementRef = useRef<HTMLDivElement | null>(null)
   const engineRef = useRef<RenderingEngine | null>(null)
   const [ready, setReady] = useState(false)
@@ -187,6 +202,18 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
     vp.render()
   }, [getViewport])
 
+  /** Put a stored camera back (3D snapshots). */
+  const applyCamera = useCallback((c: SnapshotCamera) => {
+    const vp = getViewport()
+    if (!vp) return
+    vp.setCamera({
+      position: c.position as Types.Point3, focalPoint: c.focalPoint as Types.Point3, viewUp: c.viewUp as Types.Point3,
+      ...(c.viewPlaneNormal ? { viewPlaneNormal: c.viewPlaneNormal as Types.Point3 } : {}),
+      ...(c.parallelScale ? { parallelScale: c.parallelScale } : {}),
+    })
+    vp.render()
+  }, [getViewport])
+
   // Volume: RadiAnt opens from the front (anterior view, head up).
   useEffect(() => {
     if (!ready) return
@@ -250,10 +277,12 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
         setView(scale(eye, 1 / l), old.viewUp as unknown as V3)
       }
       addOrientationCube()
+      if (pendingCamRef.current) { applyCamera(pendingCamRef.current); pendingCamRef.current = null }
       shownKindRef.current = viewKind
       setKindReady((n) => n + 1)
     })().catch(() => {})
     return () => { cancelled = true }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- applyCamera only reads the viewport
   }, [volumeReady, viewKind, getViewport, setView, addOrientationCube, engineId, viewportId, toolGroupId])
 
   // ── Scalpel (S) ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -348,6 +377,109 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
   }
   /** Restore volume (Ctrl+Alt+0) — also part of Reset scene; a step of the history, as RadiAnt. */
   const restoreVolume = () => setHistory((h) => (activeCuts(h).length ? pushStep(h, { kind: 'restore' }) : h))
+
+  // ── Save image / Copy to clipboard / Print ─────────────────────────────────────────────────────────────────
+  const saveCountRef = useRef(0)
+  const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 2500); return () => clearTimeout(t) }, [notice])
+  /** The 3D view as on screen, overlay text and cube included (RadiAnt's Save image). */
+  const captureView = (): HTMLCanvasElement | null => {
+    const host = elementRef.current
+    const src = host?.querySelector('canvas')
+    const pane = host?.parentElement
+    if (!host || !src || !pane || src.width < 2) return null
+    const out = document.createElement('canvas')
+    out.width = src.width
+    out.height = src.height
+    const ctx = out.getContext('2d')
+    if (!ctx) return null
+    ctx.fillStyle = '#000'
+    ctx.fillRect(0, 0, out.width, out.height)
+    ctx.drawImage(src, 0, 0)
+    const box = src.getBoundingClientRect()
+    const k = src.width / (box.width || 1)
+    ctx.textBaseline = 'top'
+    for (const span of pane.querySelectorAll<HTMLElement>(':scope > .mpr-pane-label, :scope > .mpr-pane-wl, :scope > .vr-angles, :scope > .mpr-letter')) {
+      const r = span.getBoundingClientRect()
+      const st = getComputedStyle(span)
+      ctx.font = `${st.fontWeight} ${parseFloat(st.fontSize) * k}px ${st.fontFamily}`
+      ctx.fillStyle = st.color
+      ctx.shadowColor = 'rgba(0,0,0,0.9)'
+      ctx.shadowBlur = 2 * k
+      ctx.fillText(span.textContent ?? '', (r.left - box.left + parseFloat(st.paddingLeft || '0')) * k, (r.top - box.top + parseFloat(st.paddingTop || '0')) * k)
+    }
+    return out
+  }
+  const saveImage = async () => {
+    const c = captureView()
+    if (!c) return
+    downloadBlob(await canvasToBlob(c, 'jpeg', 0.92), saveImageName(title, saveCountRef.current++))
+  }
+  const copyImage = async () => {
+    const c = captureView()
+    if (!c) return
+    try {
+      const blob = await canvasToBlob(c, 'png')
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      setNotice('Image copied to the clipboard')
+    } catch {
+      setNotice('The browser did not allow copying the image')
+    }
+  }
+  const printImage = () => { const c = captureView(); if (c) onPrint?.(c) }
+
+  // ── 3D snapshots ───────────────────────────────────────────────────────────────────────────────────────────
+  const [snapshots, setSnapshots] = useState<VrSnapshot[]>([])
+  const [current, setCurrent] = useState(-1)
+  const [snapPanel, setSnapPanel] = useState(false)
+  const fileRef = useRef<HTMLInputElement | null>(null)
+  const takeSnapshot = () => {
+    const cam = getViewport()?.getCamera()
+    if (!cam?.position || !cam.focalPoint || !cam.viewUp) return
+    const camera: SnapshotCamera = {
+      position: [...cam.position], focalPoint: [...cam.focalPoint], viewUp: [...cam.viewUp],
+      viewPlaneNormal: cam.viewPlaneNormal ? [...cam.viewPlaneNormal] : undefined, parallelScale: cam.parallelScale,
+    }
+    setSnapshots((list) => { setCurrent(list.length); return [...list, { camera, presetName, win, cuts: activeCuts(history) }] })
+  }
+  /** Show a snapshot: view, preset, window and cuts (the cuts as one undoable step). */
+  const goSnapshot = (i: number) => {
+    const s = snapshots[i]
+    if (!s) return
+    setCurrent(i)
+    setArea(null)
+    setPresetName(s.presetName)
+    setWin(s.win)
+    setHistory((h) => {
+      const now = activeCuts(h)
+      const same = now.length === s.cuts.length && now.every((c, n) => c === s.cuts[n])
+      return same ? h : pushStep(h, { kind: 'restore', cuts: s.cuts })
+    })
+    const needKind = find3DPreset(s.presetName).kind === 'MIP' ? 'mip' : '3d'
+    if (needKind === shownKindRef.current) applyCamera(s.camera)
+    else pendingCamRef.current = s.camera
+  }
+  const deleteSnapshot = () => {
+    if (current < 0) return
+    setSnapshots((list) => list.filter((_, n) => n !== current))
+    setCurrent((c) => Math.min(c, snapshots.length - 2))
+  }
+  const saveSnapshots = () => {
+    if (!snapshots.length) return
+    downloadBlob(new Blob([snapshotsToJson(snapshots, seriesUid)], { type: 'application/json' }), snapshotFileName(title))
+  }
+  const loadSnapshots = async (file: File) => {
+    try {
+      const r = snapshotsFromJson(await file.text())
+      if (r.seriesUid && r.seriesUid !== seriesUid) throw new Error('These 3D snapshots belong to another series')
+      setSnapshots(r.snapshots)
+      setCurrent(-1)
+      setSnapPanel(true)
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Could not read the file')
+    }
+  }
+  const openLoad = () => fileRef.current?.click()
 
   // Preset at the current window: the colour / opacity curve, or the MIP window (Inverse: dark on white).
   useEffect(() => {
@@ -520,6 +652,19 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
       return
     }
     const ctrlOnly = e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
+    if (ctrlOnly && e.code === 'KeyE') { e.preventDefault(); void saveImage(); return }
+    if (ctrlOnly && e.code === 'KeyP') { e.preventDefault(); printImage(); return }
+    if (ctrlOnly && e.code === 'KeyC' && !window.getSelection()?.toString()) { e.preventDefault(); void copyImage(); return }
+    if (ctrlOnly && e.key === 'F3') { e.preventDefault(); openLoad(); return }
+    if (e.shiftKey && !e.ctrlKey && !e.altKey && e.key === 'F3') { e.preventDefault(); saveSnapshots(); return }
+    if (!e.ctrlKey && !e.altKey && !e.shiftKey && e.key === 'F3') { e.preventDefault(); setSnapPanel((v) => !v); return }
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'KeyK') { e.preventDefault(); takeSnapshot(); return }
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && (e.key === ']' || e.key === '[')) {
+      e.preventDefault()
+      const i = e.key === ']' ? nextIndex(current, snapshots.length) : previousIndex(current, snapshots.length)
+      if (i >= 0) goSnapshot(i)
+      return
+    }
     if (ctrlOnly && e.code === 'KeyZ') { e.preventDefault(); setHistory(undo); return }
     if (ctrlOnly && e.code === 'KeyY') { e.preventDefault(); setHistory(redo); return }
     if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'Digit0' || e.code === 'Numpad0')) { e.preventDefault(); restoreVolume(); return }
@@ -553,10 +698,26 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
         {/* RadiAnt 3D VR toolbar order. */}
         <ToolButton icon={IconReset} label="Reset scene" shortcut="Ctrl+R" onClick={resetScene} />
         <span className="mpr-tb-sep" />
-        {soon('Save image', IconExport, '8.6', 'Ctrl+E')}
-        {soon('Print', IconPrint, '8.6', 'Ctrl+P')}
+        <ToolButton icon={IconExport} label="Save image" shortcut="Ctrl+E" onClick={() => void saveImage()} menuLabel="Save" menu={(): MenuEntry[] => [
+          { kind: 'item', id: 'vr-save-image', label: 'Save image', shortcut: 'Ctrl+E', onSelect: () => void saveImage() },
+          { kind: 'submenu', id: 'vr-export-movie', label: 'Export movie', disabled: true, items: [] },
+          { kind: 'separator' },
+          { kind: 'item', id: 'vr-copy', label: 'Copy to clipboard', shortcut: 'Ctrl+C', onSelect: () => void copyImage() },
+          { kind: 'separator' },
+          { kind: 'item', id: 'vr-stl', label: 'Save 3D model as STL', disabled: true, onSelect: () => {} },
+        ]} />
+        <ToolButton icon={IconPrint} label="Print" shortcut="Ctrl+P" onClick={printImage} disabled={!onPrint} />
         <span className="mpr-tb-sep" />
-        {soon('3D snapshots', IconVolume3d, '8.6', 'F3')}
+        <ToolButton icon={IconVolume3d} label="3D snapshots" shortcut="F3" pressed={snapPanel} onClick={() => setSnapPanel((v) => !v)} menuLabel="3D snapshots" menu={(): MenuEntry[] => [
+          { kind: 'item', id: 'vr-snap-panel', label: '3D snapshots', shortcut: 'F3', checked: snapPanel, onSelect: () => setSnapPanel((v) => !v) },
+          { kind: 'separator' },
+          { kind: 'item', id: 'vr-snap-take', label: 'Take snapshot', shortcut: 'K', onSelect: takeSnapshot },
+          { kind: 'item', id: 'vr-snap-next', label: 'Next', shortcut: ']', disabled: !snapshots.length, onSelect: () => goSnapshot(nextIndex(current, snapshots.length)) },
+          { kind: 'item', id: 'vr-snap-prev', label: 'Previous', shortcut: '[', disabled: !snapshots.length, onSelect: () => goSnapshot(previousIndex(current, snapshots.length)) },
+          { kind: 'separator' },
+          { kind: 'item', id: 'vr-snap-load', label: 'Load', shortcut: 'Ctrl+F3', onSelect: openLoad },
+          { kind: 'item', id: 'vr-snap-save', label: 'Save', shortcut: 'Shift+F3', disabled: !snapshots.length, onSelect: saveSnapshots },
+        ]} />
         <ToolButton icon={IconAnnotations} label="Toggle annotations" shortcut="F12" pressed={showOverlay} onClick={() => setShowOverlay((v) => !v)} />
         <span className="mpr-tb-sep" />
         {toolBtn('rotate3d', IconTransformations, '3D rotate', 'R', viewsMenu)}
@@ -605,6 +766,26 @@ export function VrViewer({ studyUid, seriesUid, instances }: { studyUid: string;
           </div>
         )}
         {!volumeReady && !error && <span className="vr-loading">Loading volume…</span>}
+        {notice && <span className="vr-notice" role="status">{notice}</span>}
+        {snapPanel && (
+          <div className="vr-snapshots" role="dialog" aria-label="3D snapshots" onPointerDownCapture={(e) => e.stopPropagation()}>
+            <ul role="listbox" aria-label="Snapshots">
+              {snapshots.map((_, n) => (
+                <li key={n} role="option" aria-selected={n === current} className={n === current ? 'selected' : undefined} onClick={() => goSnapshot(n)}>{n + 1}</li>
+              ))}
+            </ul>
+            <button type="button" disabled title="Movie settings — not in Telerad yet (card 8.8)">Movie settings</button>
+            <div className="vr-snapshots-row">
+              <button type="button" onClick={takeSnapshot}>Add</button>
+              <button type="button" onClick={deleteSnapshot} disabled={current < 0}>Delete</button>
+            </div>
+            <div className="vr-snapshots-row">
+              <button type="button" onClick={openLoad}>Load</button>
+              <button type="button" onClick={saveSnapshots} disabled={!snapshots.length}>Save</button>
+            </div>
+          </div>
+        )}
+        <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadSnapshots(f) }} />
       </div>
     </div>
   )

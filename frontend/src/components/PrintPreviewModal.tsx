@@ -14,6 +14,8 @@ type Props = {
   open: boolean
   onClose: () => void
   study: StudyListItem
+  /** Print these images instead of the reading layout (the 3D VR window's Print). */
+  tiles?: LayoutTile[]
 }
 
 function defaultOptions(): PrintOptions {
@@ -30,7 +32,7 @@ function dataUrlFromCanvas(canvas: HTMLCanvasElement): string {
   return canvas.toDataURL('image/png')
 }
 
-export function PrintPreviewModal({ open, onClose, study }: Props) {
+export function PrintPreviewModal({ open, onClose, study, tiles: given }: Props) {
   const [opts, setOpts] = useState<PrintOptions>(defaultOptions)
   const [tiles, setTiles] = useState<Array<LayoutTile & { url: string }>>([])
 
@@ -38,12 +40,12 @@ export function PrintPreviewModal({ open, onClose, study }: Props) {
     if (!open) return
     setOpts(defaultOptions())
     try {
-      const collected = collectLayoutTiles()
+      const collected = given ?? collectLayoutTiles()
       setTiles(collected.map((t) => ({ ...t, url: dataUrlFromCanvas(t.canvas) })))
     } catch {
       setTiles([])
     }
-  }, [open])
+  }, [open, given])
 
   useEffect(() => {
     if (!open) return
