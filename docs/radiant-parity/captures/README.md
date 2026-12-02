@@ -20,19 +20,22 @@ Synthetic-only studies (`ANONYMOUS …` / `TEST-…` identifiers):
 
 Every package contains its PNGs, `REPORT.md` and `README.md`.
 
-## Deliberately excluded
+## Anonymised real CT/MRI
 
-The following packages were produced from **anonymised real CT/MRI** studies.
-They remain on the private VPS and are not published here:
+These packages were produced from anonymised copies of uploaded CT/MRI studies.
+All patient names/IDs, birth dates, accession numbers, institutions, physicians
+and private tags were removed; UIDs were regenerated; `PatientIdentityRemoved=YES`.
+The original uploads remain private on the VPS and are not included.
 
-- `capture-06b-real-20261127.zip`
-- `capture-08-20261128.zip`
-- `capture-08b-20261128.zip`
-- `capture-08c-20261128.zip`
-- `capture-08d-20261128.zip`
+- `capture-06b-real-20261127.zip` — 3D window entry points on anonymised CT/MRI
+- `capture-08-20261128.zip` — first 3D VR pass
+- `capture-08b-20261128.zip` — 3D VR presets, fullscreen, rotations
+- `capture-08c-20261128.zip` — 3D VR follow-up and cube behaviour
+- `capture-08d-20261128.zip` — 3D VR measurements, save, snapshots, print, movie
 
-The included packages are synthetic-only; their reports document the privacy
-check and state that no real patient identifiers are present.
+Some 3D renders show a head/skin surface (not a photograph); all identifiers in
+the captured UI and reports are anonymised. No DICOM files or original uploads
+are included.
 
 ## Source app
 
